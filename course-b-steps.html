@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atlas Course B: scores, softmax, sampling, loss and gradient descent, with the arithmetic</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Source+Serif+4:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0B1220;--surface:#121D30;--surface-2:#17263D;--border:#24354F;--border-strong:#34496A;--text:#E8EAF1;--text-dim:#9FB0C9;--text-faint:#647391;--accent:#58B8AC;--ink:#14403C;--ui:'Space Grotesk','Segoe UI',system-ui,sans-serif;--read:'Source Serif 4',Georgia,'Times New Roman',serif;--mono:ui-monospace,Menlo,Consolas,monospace}
+@media (prefers-color-scheme: light){:root{--bg:#F6F3E9;--surface:#FFFFFF;--surface-2:#F0ECDE;--border:#D8D0B8;--border-strong:#C4BA9B;--text:#1B2233;--text-dim:#4E5872;--text-faint:#7C8598;--accent:#17544D}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 var(--read);padding:18px}
+main{max-width:760px;margin:0 auto}
+h1{font:600 22px/1.3 var(--ui);margin:0 0 14px}
+section{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px 18px;margin:0 0 14px;scroll-margin-top:12px}
+section h3{font:600 17px/1.3 var(--ui);margin:0 0 8px}
+p{margin:6px 0}
+.formula{font-family:var(--mono);font-size:14px;background:var(--surface-2);border-radius:8px;padding:8px 12px;margin:8px 0;overflow-x:auto}
+.defs{background:var(--surface-2);border-left:3px solid var(--accent);padding:8px 12px;border-radius:6px;font-size:15px;color:var(--text-dim)}
+.result{margin-top:8px;font-size:15px}
+table{border-collapse:collapse;width:100%;font:14px var(--ui);margin-top:6px;font-variant-numeric:tabular-nums}
+th,td{padding:5px 6px;border-bottom:1px solid var(--border);text-align:right}
+th:first-child,td:first-child{text-align:left}
+tr.hit td{font-weight:600;background:var(--surface-2);color:var(--accent)}
+tfoot th{border-bottom:none}
+input[type=range]{width:100%;accent-color:var(--accent)}
+button{font:500 14px var(--ui);padding:7px 13px;border-radius:8px;border:1px solid var(--accent);background:transparent;color:var(--accent);cursor:pointer;margin:6px 6px 0 0}
+button:hover{background:var(--accent);color:var(--ink)}
+.sentence{font-size:18px;margin:8px 0}
+svg text{fill:var(--text-dim);font:11px var(--ui)}
+</style>
+</head>
+<body>
+<main>
+<h1>Atlas Course B: the loss and gradient descent, step by step</h1>
+
+<section id="step-1">
+<h3>1. The loss: how wrong was the prediction?</h3>
+<p>Suppose the right token is <strong>mat</strong>. We measure the error with one number, the <strong>cross-entropy loss</strong>:</p>
+<div class="formula">loss = −ln( probability of "mat" )</div>
+<p class="defs"><strong>ln</strong> is the natural logarithm, the <em>ln</em> key on a calculator. If the probability of "mat" is close to 100%, the loss is close to 0. If it is small, the loss is large. The minus sign just keeps the number positive. Lower is better.</p>
+<table>
+<thead><tr><th>Token</th><th>Score</th><th>e<sup>score</sup></th><th>Probability</th></tr></thead>
+<tbody id="l4t"></tbody>
+</table>
+<div class="result" id="l4math"></div>
+<div class="result">Current loss: <strong id="l4loss"></strong></div>
+</section>
+
+<section id="step-2">
+<h3>2. Gradient descent: one nudge to the scores</h3>
+<p>For each token, the <strong>gradient</strong> is how far its probability is from the right answer (1 for "mat", 0 for the rest). A positive gradient means "too much probability, push it down"; a negative one means "too little, push it up". The <strong>learning rate</strong>, written η, sets the size of each push.</p>
+<div class="formula">gradient = probability − correct (1 or 0)<br>new score = old score − η × gradient</div>
+<p class="defs">The nudge here is applied straight to the four scores so the arithmetic stays visible. In a real model the same gradient flows back (backpropagation, Session 6) to the parameters that produced each score, and those parameters are what get nudged.</p>
+<label>Learning rate η: <strong id="n5lrv">1.0</strong><input type="range" id="n5lr" min="0.1" max="2" step="0.1" value="1"></label>
+<table>
+<thead><tr><th>Token</th><th>Score</th><th>Probability</th><th>Correct</th><th>Gradient</th><th>New score</th></tr></thead>
+<tbody id="n5t"></tbody>
+</table>
+<div>
+<button id="n5a">Apply one nudge</button>
+<button id="n5b">Apply ten nudges</button>
+<button id="n5r">Reset</button>
+</div>
+<div class="result">Loss now: <strong id="n5loss"></strong></div>
+<svg id="n5plot" viewBox="0 0 300 130" width="100%" role="img" aria-label="Loss after each nudge"></svg>
+</section>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+const W=['mat','rug','sofa','moon'], Y=[1,0,0,0];
+const sm=s=>{const e=s.map(Math.exp);const t=e.reduce((a,b)=>a+b,0);return{e,t,p:e.map(x=>x/t)};};
+
+// Step 4: loss
+const S4=[0,0,0,0];
+W.forEach((w,i)=>{
+  $('l4t').insertAdjacentHTML('beforeend',
+    `<tr><td>${w}</td><td><input type="range" id="l4sl${i}" min="-3" max="3" step="0.1" value="0"></td><td id="l4ex${i}"></td><td id="l4px${i}"></td></tr>`);
+  $('l4sl'+i).addEventListener('input',e=>{S4[i]=parseFloat(e.target.value);renderL4();});
+});
+function renderL4(){
+  const {e,p}=sm(S4);
+  W.forEach((w,i)=>{
+    const sl=$('l4sl'+i); if(document.activeElement!==sl) sl.value=S4[i];
+    $('l4ex'+i).textContent=e[i].toFixed(3);
+    $('l4px'+i).textContent=(p[i]*100).toFixed(1)+'%';
+  });
+  const L=-Math.log(p[0]);
+  $('l4math').textContent=`loss = −ln(${p[0].toFixed(3)}) = ${L.toFixed(3)}`;
+  $('l4loss').textContent=L.toFixed(3);
+}
+renderL4();
+
+// Step 5: gradient descent
+const S5=[0,0,0,0];
+let LR=1, HIST=[];
+W.forEach((w,i)=>{
+  $('n5t').insertAdjacentHTML('beforeend',
+    `<tr><td>${w}</td><td id="n5s${i}"></td><td id="n5p${i}"></td><td>${Y[i]}</td><td id="n5g${i}"></td><td id="n5ns${i}"></td></tr>`);
+});
+function drawPlot(L){
+  const pts=[...HIST,L];
+  const max=Math.max(1.5,...pts);
+  const xs=pts.map((_,i)=>10+i*(280/Math.max(1,pts.length-1)));
+  const ys=pts.map(v=>120-(v/max)*105);
+  const line=xs.map((x,i)=>`${x},${ys[i]}`).join(' ');
+  const dots=xs.map((x,i)=>`<circle cx="${x}" cy="${ys[i]}" r="3.5" fill="var(--accent)"/>`).join('');
+  $('n5plot').innerHTML=
+    `<line x1="10" y1="120" x2="290" y2="120" stroke="var(--border)"/>`+
+    (pts.length>1?`<polyline points="${line}" fill="none" stroke="var(--accent)" stroke-width="2"/>`:'')+
+    dots+`<text x="10" y="12">loss after each nudge (lower is better)</text>`;
+}
+function renderN5(){
+  const {p}=sm(S5);
+  W.forEach((w,i)=>{
+    $('n5s'+i).textContent=S5[i].toFixed(2);
+    $('n5p'+i).textContent=(p[i]*100).toFixed(1)+'%';
+    $('n5g'+i).textContent=(p[i]-Y[i]).toFixed(3);
+    $('n5ns'+i).textContent=(S5[i]-LR*(p[i]-Y[i])).toFixed(2);
+  });
+  const L=-Math.log(p[0]);
+  $('n5loss').textContent=L.toFixed(3);
+  $('n5lrv').textContent=LR.toFixed(1);
+  drawPlot(L);
+}
+function applyOnce(){
+  const p=sm(S5).p;
+  HIST.push(-Math.log(p[0]));
+  for(let i=0;i<4;i++) S5[i]=S5[i]-LR*(p[i]-Y[i]);
+}
+$('n5lr').addEventListener('input',e=>{LR=parseFloat(e.target.value);renderN5();});
+$('n5a').onclick=()=>{applyOnce();renderN5();};
+$('n5b').onclick=()=>{for(let k=0;k<10;k++) applyOnce();renderN5();};
+$('n5r').onclick=()=>{for(let i=0;i<4;i++) S5[i]=0; HIST=[]; renderN5();};
+renderN5();
+</script>
+</body>
+</html>
