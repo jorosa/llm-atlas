@@ -41,6 +41,8 @@ svg text{fill:var(--text-dim);font:11px var(--ui)}
 <p>Suppose the right token is <strong>mat</strong>. We measure the error with one number, the <strong>cross-entropy loss</strong>:</p>
 <div class="formula">loss = −ln( probability of "mat" )</div>
 <p class="defs"><strong>ln</strong> is the natural logarithm, the <em>ln</em> key on a calculator. If the probability of "mat" is close to 100%, the loss is close to 0. If it is small, the loss is large. The minus sign just keeps the number positive. Lower is better.</p>
+<p class="defs"><strong>What a logarithm is.</strong> ln asks: what power must e be raised to, to get this number? e is a fixed number, about 2.718. So ln(1) = 0, ln(0.5) ≈ −0.69, and ln(0.1) ≈ −2.30. The smaller the probability, the more negative its logarithm. The minus sign in the loss turns that into a larger positive penalty.</p>
+<p class="defs"><strong>Where e comes from.</strong> e is about 2.718. It isn't chosen. It's a fixed number that comes out of growth. Imagine something that doubles over one year if it grows in one step. If it grows in many small steps through the year, each step a little smaller, it ends up multiplied by about 2.718 instead of 2. With 10 steps you get about 2.59, with 1,000 steps about 2.717, and the limit is e. That's why e appears wherever something grows continuously. Softmax uses e because exponentials are always positive and grow quickly; any base would work, but e is the standard choice.</p>
 <table>
 <thead><tr><th>Token</th><th>Score</th><th>e<sup>score</sup></th><th>Probability</th></tr></thead>
 <tbody id="l4t"></tbody>
