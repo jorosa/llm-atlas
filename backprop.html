@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atlas: backpropagation through a tiny network, step by step</title>
+<style>
+  :root { --ink:#1d2328; --muted:#5b6670; --line:#d9dee3; --bg:#fbfaf7; --teal:#0f6e6e; --tealsoft:#e3f1f1; --clay:#a4553a; --claysoft:#f6e3da; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family: Georgia, 'Times New Roman', serif; color:var(--ink); background:var(--bg); line-height:1.55; }
+  main { max-width: 860px; margin: 0 auto; padding: 28px 18px 60px; }
+  h1 { font-size: 1.6rem; margin: 0 0 6px; }
+  h2 { font-size: 1.15rem; margin: 22px 0 8px; color: var(--teal); }
+  p { margin: 0 0 12px; }
+  .lede { color: var(--muted); font-style: italic; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:16px 18px; margin:16px 0; }
+  .defs { background:#f3f7f7; border-left:4px solid var(--teal); padding:10px 14px; border-radius:6px; margin:12px 0; }
+  .note { font-size:.92rem; color:var(--muted); }
+  .formula { font-family:'Courier New', monospace; background:#f1f1ee; padding:8px 10px; border-radius:6px; overflow-x:auto; font-size:.92rem; line-height:1.6; }
+  button { font: inherit; font-size:.95rem; padding:7px 12px; border:1px solid var(--teal); background:#fff; color:var(--teal); border-radius:6px; cursor:pointer; }
+  button:focus-visible, input:focus-visible { outline:3px solid #f0b400; outline-offset:2px; }
+  .steps { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0; align-items:center; }
+  .grid { display:grid; grid-template-columns: 1fr 1fr; gap:14px; }
+  @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
+  .panel { border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+  .panel h3 { margin:0 0 6px; font-size:1rem; }
+  .fwd h3 { color:var(--teal); }
+  .bwd h3 { color:var(--clay); }
+  .ctl { display:grid; grid-template-columns: 110px 1fr 64px; gap:8px; align-items:center; margin:6px 0; font-size:.95rem; }
+  .ctl output { font-family:'Courier New', monospace; text-align:right; }
+  input[type=range] { width:100%; accent-color: var(--teal); }
+  .mono { font-family:'Courier New', monospace; }
+  .kv { display:grid; grid-template-columns: auto 1fr; gap:4px 10px; font-family:'Courier New', monospace; font-size:.93rem; }
+  .kv div:nth-child(odd) { color:var(--muted); }
+  #bwd { white-space:pre-wrap; }
+  .big { font-family:'Courier New', monospace; font-size:1.15rem; }
+  .before-after { display:grid; grid-template-columns: 1fr 1fr; gap:10px; margin-top:8px; }
+  .footer { margin-top:32px; font-size:.85rem; color:var(--muted); border-top:1px solid var(--line); padding-top:12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Backpropagation, step by step</h1>
+  <p class="lede">A tiny network with three weights. Run it forward to get a loss, then run the chain rule backwards to find how much each weight contributed. Then nudge them and check the loss has fallen.</p>
+
+  <div class="card">
+    <h2 style="margin-top:4px">The network</h2>
+    <p class="note">The input <span class="mono">x</span> is multiplied by weight <span class="mono">w1</span> to give a hidden value <span class="mono">h</span>. Then <span class="mono">h</span> is multiplied by two output weights, one for each candidate token, to give two logits. The correct token is “mat”.</p>
+
+    <div class="grid" style="margin-top:12px">
+      <div class="panel">
+        <h3>Controls</h3>
+        <div class="ctl"><label for="x">input x</label><input id="x" type="range" min="0.5" max="2" step="0.05" value="1" oninput="update()"><output id="xo">1.00</output></div>
+        <div class="ctl"><label for="w1">w1</label><input id="w1" type="range" min="-2" max="2" step="0.05" value="0.5" oninput="update()"><output id="w1o">0.50</output></div>
+        <div class="ctl"><label for="wa">w2 for “mat”</label><input id="wa" type="range" min="-2" max="2" step="0.05" value="0.3" oninput="update()"><output id="wao">0.30</output></div>
+        <div class="ctl"><label for="wb">w2 for “rug”</label><input id="wb" type="range" min="-2" max="2" step="0.05" value="0.6" oninput="update()"><output id="wbo">0.60</output></div>
+        <div class="ctl"><label for="lr">learning rate η</label><input id="lr" type="range" min="0.01" max="1" step="0.01" value="0.3" oninput="update()"><output id="lro">0.30</output></div>
+      </div>
+
+      <div class="panel fwd">
+        <h3>Forward: from input to loss</h3>
+        <div class="kv" id="fwd"></div>
+      </div>
+    </div>
+
+    <div class="panel bwd" style="margin-top:14px">
+      <h3>Backward: how much each weight contributed</h3>
+      <div class="formula" id="bwd"></div>
+    </div>
+
+    <h2>One nudge</h2>
+    <div class="steps">
+      <button type="button" onclick="takeStep()">Take one gradient step</button>
+      <button type="button" onclick="resetWeights()">Reset the weights</button>
+    </div>
+    <div class="before-after">
+      <div class="panel"><h3>Before</h3><div class="kv" id="beforeBox"></div></div>
+      <div class="panel"><h3>After one step</h3><div class="kv" id="afterBox"><div>(press the button)</div><div></div></div></div>
+    </div>
+  </div>
+
+  <h2>What each formula means</h2>
+  <div class="defs"><strong>Forward pass.</strong> Compute the logits, then softmax gives the probabilities, then the loss is −ln(P of the correct token). This is the same loss as Course B, Session 6.</div>
+  <div class="defs"><strong>Backward pass.</strong> Start at the loss and move back through the network. At each step, multiply by how the previous quantity depends on the one before it. That multiplication is the chain rule, and it gives the gradient for every weight in one pass.</div>
+  <div class="defs"><strong>The gradient of the logits.</strong> For the logits, the gradient is probability minus correct, the same rule as the gradient step page. The new part on this page is how that signal flows back into <span class="mono">w1</span>, which the step page does not cover.</div>
+  <div class="defs"><strong>The update.</strong> Each weight moves a small step against its gradient: new value = old value − η × gradient. If η is too large, the loss can jump up rather than down.</div>
+
+  <div class="footer">A toy network with one hidden value and two candidate tokens. Real models have billions of weights arranged in many layers, but the same chain rule is applied layer by layer.</div>
+</main>
+
+<script>
+(function(){
+  var start = {w1:0.5, wa:0.3, wb:0.6};
+
+  function get(id){ return Number(document.getElementById(id).value); }
+  function set(id, v){ document.getElementById(id).value = v; }
+  function f(v){ return v.toFixed(3); }
+
+  // Forward and backward pass for the current slider values
+  function compute(){
+    var x = get('x'), w1 = get('w1'), wa = get('wa'), wb = get('wb');
+    var h = w1 * x;
+    var za = wa * h, zb = wb * h;
+    var ea = Math.exp(za), eb = Math.exp(zb);
+    var Pa = ea / (ea + eb), Pb = 1 - Pa;
+    var loss = -Math.log(Pa);
+    // backward
+    var gza = Pa - 1;            // gradient of logit “mat”
+    var gzb = Pb;                // gradient of logit “rug”
+    var gwa = gza * h;           // dL/dw2(mat)
+    var gwb = gzb * h;           // dL/dw2(rug)
+    var gh  = gza * wa + gzb * wb;   // dL/dh, summed over both paths
+    var gw1 = gh * x;            // dL/dw1
+    return {x:x,w1:w1,wa:wa,wb:wb,h:h,za:za,zb:zb,ea:ea,eb:eb,Pa:Pa,Pb:Pb,loss:loss,gza:gza,gzb:gzb,gwa:gwa,gwb:gwb,gh:gh,gw1:gw1};
+  }
+
+  function fwdHTML(c){
+    return '<div>h = w1 × x</div><div>' + f(c.w1) + ' × ' + f(c.x) + ' = ' + f(c.h) + '</div>' +
+      '<div>logit “mat”</div><div>w2(mat) × h = ' + f(c.wa) + ' × ' + f(c.h) + ' = ' + f(c.za) + '</div>' +
+      '<div>logit “rug”</div><div>w2(rug) × h = ' + f(c.wb) + ' × ' + f(c.h) + ' = ' + f(c.zb) + '</div>' +
+      '<div>P(“mat”)</div><div>' + (c.Pa*100).toFixed(1) + '%</div>' +
+      '<div>loss</div><div><b>−ln(' + c.Pa.toFixed(3) + ') = ' + f(c.loss) + '</b></div>';
+  }
+
+  function bwdHTML(c){
+    return 'Gradient of the logit “mat”:  P(mat) − 1 = ' + f(c.gza) + '\n' +
+      'Gradient of the logit “rug”:  P(rug) − 0 = ' + f(c.gzb) + '\n\n' +
+      'w2(mat):  gradient × h = ' + f(c.gza) + ' × ' + f(c.h) + ' = ' + f(c.gwa) + '\n' +
+      'w2(rug):  gradient × h = ' + f(c.gzb) + ' × ' + f(c.h) + ' = ' + f(c.gwb) + '\n\n' +
+      'h (passed back to the hidden layer):\n' +
+      '  gradient(mat) × w2(mat) + gradient(rug) × w2(rug)\n' +
+      '  = ' + f(c.gza) + ' × ' + f(c.wa) + ' + ' + f(c.gzb) + ' × ' + f(c.wb) + ' = ' + f(c.gh) + '\n\n' +
+      'w1:  gradient at h × x = ' + f(c.gh) + ' × ' + f(c.x) + ' = ' + f(c.gw1);
+  }
+
+  function update(){
+    var c = compute();
+    document.getElementById('xo').textContent = c.x.toFixed(2);
+    document.getElementById('w1o').textContent = c.w1.toFixed(2);
+    document.getElementById('wao').textContent = c.wa.toFixed(2);
+    document.getElementById('wbo').textContent = c.wb.toFixed(2);
+    document.getElementById('lro').textContent = get('lr').toFixed(2);
+    document.getElementById('fwd').innerHTML = fwdHTML(c);
+    document.getElementById('bwd').textContent = bwdHTML(c);
+    document.getElementById('beforeBox').innerHTML =
+      '<div>loss</div><div><b>' + f(c.loss) + '</b></div><div>w1</div><div>' + f(c.w1) + '</div>' +
+      '<div>w2(mat)</div><div>' + f(c.wa) + '</div><div>w2(rug)</div><div>' + f(c.wb) + '</div>';
+  }
+
+  window.update = update;
+
+  window.takeStep = function(){
+    var c = compute();
+    var lr = get('lr');
+    var nw1 = c.w1 - lr * c.gw1;
+    var nwa = c.wa - lr * c.gwa;
+    var nwb = c.wb - lr * c.gwb;
+    set('w1', nw1.toFixed(2)); set('wa', nwa.toFixed(2)); set('wb', nwb.toFixed(2));
+    update();
+    var d = compute();
+    document.getElementById('afterBox').innerHTML =
+      '<div>loss</div><div><b>' + f(d.loss) + '</b> (' + (d.loss < c.loss ? 'down' : 'up') + ' from ' + f(c.loss) + ')</div>' +
+      '<div>w1</div><div>' + f(d.w1) + '</div>' +
+      '<div>w2(mat)</div><div>' + f(d.wa) + '</div><div>w2(rug)</div><div>' + f(d.wb) + '</div>';
+  };
+
+  window.resetWeights = function(){
+    set('w1', start.w1); set('wa', start.wa); set('wb', start.wb);
+    update();
+    document.getElementById('afterBox').innerHTML = '<div>(press the button)</div><div></div>';
+  };
+
+  update();
+})();
+</script>
+</body>
+</html>
