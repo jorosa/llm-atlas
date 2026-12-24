@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atlas: how attention weights are worked out, step by step</title>
+<style>
+  :root { --ink:#1d2328; --muted:#5b6670; --line:#d9dee3; --bg:#fbfaf7; --teal:#0f6e6e; --tealsoft:#d8ecec; --clay:#a4553a; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family: Georgia, 'Times New Roman', serif; color:var(--ink); background:var(--bg); line-height:1.55; }
+  main { max-width: 860px; margin: 0 auto; padding: 28px 18px 60px; }
+  h1 { font-size: 1.6rem; margin: 0 0 6px; }
+  h2 { font-size: 1.2rem; margin: 30px 0 8px; color: var(--teal); }
+  p { margin: 0 0 12px; }
+  .lede { color: var(--muted); font-style: italic; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:16px 18px; margin:16px 0; }
+  .defs { background:#f3f7f7; border-left:4px solid var(--teal); padding:10px 14px; border-radius:6px; margin:12px 0; }
+  .note { font-size:.92rem; color:var(--muted); }
+  .formula { font-family: 'Courier New', monospace; background:#f1f1ee; padding:8px 10px; border-radius:6px; overflow-x:auto; font-size:.95rem; }
+  .tabs { display:flex; gap:8px; flex-wrap:wrap; margin: 12px 0; }
+  button { font: inherit; font-size:.95rem; padding:7px 12px; border:1px solid var(--teal); background:#fff; color:var(--teal); border-radius:6px; cursor:pointer; }
+  button.on { background:var(--teal); color:#fff; }
+  button:focus-visible { outline:3px solid #f0b400; outline-offset:2px; }
+  .sentence { display:flex; flex-wrap:wrap; gap:6px; margin: 10px 0 4px; }
+  .tok { padding:5px 9px; border:1px solid var(--line); border-radius:6px; background:#fff; font-family: 'Courier New', monospace; font-size:.92rem; cursor:pointer; }
+  .tok.sel { outline:3px solid var(--clay); }
+  table.heat { border-collapse:collapse; margin: 8px auto; font-size:.8rem; font-family:'Courier New', monospace; }
+  table.heat th { font-weight:normal; color:var(--muted); padding:3px 5px; white-space:nowrap; }
+  table.heat td { width:52px; height:30px; text-align:center; border:1px solid #fff; cursor:pointer; }
+  table.heat th.rowhead { text-align:right; cursor:pointer; }
+  table.heat tr.rowsel th.rowhead { color:var(--clay); font-weight:bold; }
+  .bars { margin-top: 8px; }
+  .bar-row { display:grid; grid-template-columns: 110px 1fr 70px; align-items:center; gap:8px; margin:5px 0; font-size:.95rem; }
+  .bar-track { background:#eef1f3; border-radius:4px; height:16px; overflow:hidden; }
+  .bar-fill { background:var(--teal); height:100%; border-radius:4px; transition: width .25s; }
+  .bar-fill.self { background: var(--clay); }
+  .bar-label { font-family:'Courier New', monospace; font-size:.88rem; }
+  .bar-val { text-align:right; font-family:'Courier New', monospace; font-size:.88rem; }
+  .scores { font-size:.9rem; color:var(--muted); margin-top:8px; }
+  .twocol { display:grid; grid-template-columns: 1fr 1fr; gap:14px; }
+  @media (max-width: 640px) { .twocol { grid-template-columns: 1fr; } .bar-row { grid-template-columns: 90px 1fr 60px; } }
+  .sum { font-family:'Courier New', monospace; font-size:.9rem; }
+  .footer { margin-top:32px; font-size:.85rem; color:var(--muted); border-top:1px solid var(--line); padding-top:12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>How attention works, step by step</h1>
+  <p class="lede">Pick a word and see how strongly it looks at every other word in the sentence. Each row of the grid is one word looking around. Darker cells mean more attention.</p>
+
+  <div class="card">
+    <div class="tabs" role="group" aria-label="Choose an example">
+      <button id="btnS1" class="on" onclick="setMode('s1')">Example 1: the general</button>
+      <button id="btnBank" onclick="setMode('bank')">Example 2: the word “bank”</button>
+    </div>
+
+    <div id="view-s1">
+      <p class="note">Tap a word in the sentence, or a row in the grid, to see that word's attention weights.</p>
+      <div class="sentence" id="sentence1"></div>
+
+      <h2 style="margin-top:20px">The attention grid</h2>
+      <p class="note">Each row is a word asking, “which other words should I pay attention to?” Each column is a word being looked at. Every row adds up to 100%.</p>
+      <div style="overflow-x:auto"><table class="heat" id="heat1"></table></div>
+
+      <h2>Weights for the selected word</h2>
+      <div id="bars1" class="bars"></div>
+      <p class="scores" id="scores1"></p>
+    </div>
+
+    <div id="view-bank" hidden>
+      <p class="note">The same word, “bank”, in two sentences. Its starting point is identical in both. The weights differ because the surrounding words differ.</p>
+      <div class="twocol">
+        <div>
+          <p><strong>River bank</strong><br><span class="note">“The soldier crossed the river bank carefully.”</span></p>
+          <div id="bars-bankA" class="bars"></div>
+        </div>
+        <div>
+          <p><strong>Financial bank</strong><br><span class="note">“The soldier crossed the road to reach the bank.”</span></p>
+          <div id="bars-bankB" class="bars"></div>
+        </div>
+      </div>
+      <p class="scores">In the first sentence, “river” and “crossed” pull most of the weight. In the second, “reach” and “road” do. Neither sentence changes the word itself, only the mixture of other words it takes in.</p>
+    </div>
+  </div>
+
+  <h2>What the numbers mean</h2>
+  <div class="defs"><strong>Attention weight.</strong> For one word, a percentage saying how much of each other word's information to take in when updating its own representation. The weights for each word always add up to 100%.</div>
+  <div class="defs"><strong>Score.</strong> Before the percentages, each pairing gets a raw score. A higher score means more relevant. Scores can be any number, positive or negative, just as logits were in Session 4 of Course B.</div>
+  <div class="defs"><strong>Turning scores into weights.</strong> The same softmax used for next-token probabilities converts the scores into percentages that sum to 1:</div>
+  <div class="formula">weight(i → j) = e^(score_ij) / (sum over all words k of e^(score_ik))</div>
+  <p class="note">The top of the fraction is the word's own exponential score. The bottom adds up the exponentials for every word in the row. Dividing by that total makes the weights add to 1.</p>
+
+  <h2>Where the scores come from</h2>
+  <p>In a real model, nobody types in the scores. Each word is turned into two vectors learned during training: a query (what this word is looking for) and a key (what this word offers). The score for one pair is the dot product of the first word's query with the second word's key. A large dot product means the two line up well.</p>
+  <p>The scores in this page are typed in by hand so you can see the pattern. Ask yourself why “his” scores “general” highly: because the pronoun needs to know who “his” refers to. The model learns that pattern from enormous amounts of text rather than being told it.</p>
+
+  <div class="footer">Simplified for teaching. Words stand in for tokens, and the scores are illustrative. Real models have many attention heads working in parallel, each learning a different kind of relationship.</div>
+</main>
+
+<script>
+(function(){
+  // ---- Example 1 ----
+  var W1 = ["The","general","crossed","the","river","at","dawn","and","his","troops","followed"];
+  // explicit raw scores: scores1[i][j] = how much word i looks at word j; anything not listed is 0; a word always gets 1 for itself
+  var S1 = {
+    0:{1:1.5},
+    1:{0:1.2,2:1.0},
+    2:{1:2.5,4:2.0,6:0.5},
+    3:{4:1.5},
+    4:{3:1.5,2:1.0},
+    5:{4:1.0,6:1.5},
+    6:{5:1.2,2:0.8},
+    7:{2:0.8},
+    8:{1:2.8,9:1.0},
+    9:{8:1.8,1:1.2},
+    10:{9:2.5,1:1.5}
+  };
+
+  // ---- Example 2: “bank” in two sentences ----
+  var A_words = ["The","soldier","crossed","the","river","bank","carefully"];
+  var A_bank = {4:2.8, 2:1.6, 6:0.8, 3:0.5};   // scores for “bank” (index 5)
+  var B_words = ["The","soldier","crossed","the","road","to","reach","the","bank"];
+  var B_bank = {6:2.6, 4:2.2, 5:0.4, 7:0.5};   // scores for “bank” (index 8)
+  var BANK_A = 5, BANK_B = 8;
+
+  function scoreOf(table, i, j){
+    if (table[i] && table[i][j] !== undefined) return table[i][j];
+    return i === j ? 1.0 : 0.0;
+  }
+  // weights for word i over all n words, given a score function
+  function weightsRow(n, scoreFn, i){
+    var ex = [], sum = 0;
+    for (var j=0;j<n;j++){ var e = Math.exp(scoreFn(i,j)); ex.push(e); sum += e; }
+    return ex.map(function(e){ return e/sum; });
+  }
+  function pct(x){ return (x*100).toFixed(1) + '%'; }
+
+  var selected = 4; // “his” (index 8) is shown first? Use 8
+  selected = 8;
+
+  function renderSentence(){
+    var box = document.getElementById('sentence1');
+    box.innerHTML = '';
+    W1.forEach(function(w,i){
+      var b = document.createElement('span');
+      b.className = 'tok' + (i===selected ? ' sel' : '');
+      b.textContent = w;
+      b.setAttribute('role','button');
+      b.setAttribute('tabindex','0');
+      b.onclick = function(){ select(i); };
+      b.onkeydown = function(ev){ if (ev.key==='Enter'||ev.key===' ') { ev.preventDefault(); select(i); } };
+      box.appendChild(b);
+    });
+  }
+
+  function renderHeat(){
+    var n = W1.length, t = document.getElementById('heat1');
+    var html = '<tr><th></th>' + W1.map(function(w){ return '<th>'+w+'</th>'; }).join('') + '</tr>';
+    for (var i=0;i<n;i++){
+      var row = weightsRow(n, function(a,b){ return scoreOf(S1,a,b); }, i);
+      html += '<tr class="' + (i===selected?'rowsel':'') + '"><th class="rowhead" onclick="window.__select('+i+')">'+W1[i]+'</th>';
+      for (var j=0;j<n;j++){
+        var a = row[j];
+        html += '<td onclick="window.__select('+i+')" title="' + W1[i] + ' → ' + W1[j] + ': ' + pct(a) + '" style="background:rgba(15,110,110,'+ (0.06 + a*1.6).toFixed(3) +');color:'+ (a>0.35?'#fff':'#1d2328') +'">' + (a*100).toFixed(0) + '</td>';
+      }
+      html += '</tr>';
+    }
+    t.innerHTML = html;
+  }
+
+  function renderBars(el, words, scoreFn, i){
+    var n = words.length;
+    var row = weightsRow(n, scoreFn, i);
+    var out = '';
+    for (var j=0;j<n;j++){
+      var isSelf = (i===j);
+      out += '<div class="bar-row"><span class="bar-label">'+words[j]+(isSelf?' (itself)':'')+'</span>'
+          + '<span class="bar-track"><span class="bar-fill'+(isSelf?' self':'')+'" style="width:'+(row[j]*100).toFixed(1)+'%;display:block"></span></span>'
+          + '<span class="bar-val">'+pct(row[j])+'</span></div>';
+    }
+    el.innerHTML = out;
+  }
+
+  function renderSelected(){
+    renderBars(document.getElementById('bars1'), W1, function(a,b){ return scoreOf(S1,a,b); }, selected);
+    var lines = [];
+    var n = W1.length;
+    for (var j=0;j<n;j++){
+      if (j!==selected){
+        var s = scoreOf(S1, selected, j);
+        if (s!==0) lines.push(W1[j] + ' = ' + s.toFixed(1));
+      }
+    }
+    document.getElementById('scores1').innerHTML = 'Raw scores typed in for “' + W1[selected] + '”: ' + (lines.length ? lines.join(', ') : 'none beyond itself') + '. Every other word gets 0, and the word itself gets 1.';
+  }
+
+  function renderBank(){
+    renderBars(document.getElementById('bars-bankA'), A_words, function(a,b){ return scoreOf({5:A_bank},a,b); }, BANK_A);
+    renderBars(document.getElementById('bars-bankB'), B_words, function(a,b){ return scoreOf({8:B_bank},a,b); }, BANK_B);
+  }
+
+  function select(i){
+    selected = i;
+    renderSentence(); renderHeat(); renderSelected();
+  }
+  window.__select = select;
+
+  window.setMode = function(m){
+    document.getElementById('view-s1').hidden = (m!=='s1');
+    document.getElementById('view-bank').hidden = (m!=='bank');
+    document.getElementById('btnS1').className = (m==='s1') ? 'on' : '';
+    document.getElementById('btnBank').className = (m==='bank') ? 'on' : '';
+  };
+
+  renderSentence(); renderHeat(); renderSelected(); renderBank();
+})();
+</script>
+</body>
+</html>
