@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atlas: words as points in a space, step by step</title>
+<style>
+  :root { --ink:#1d2328; --muted:#5b6670; --line:#d9dee3; --bg:#fbfaf7; --teal:#0f6e6e; --clay:#a4553a; --claysoft:#f6e3da; --tealsoft:#e3f1f1; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family: Georgia, 'Times New Roman', serif; color:var(--ink); background:var(--bg); line-height:1.55; }
+  main { max-width: 860px; margin: 0 auto; padding: 28px 18px 60px; }
+  h1 { font-size: 1.6rem; margin: 0 0 6px; }
+  h2 { font-size: 1.15rem; margin: 22px 0 8px; color: var(--teal); }
+  p { margin: 0 0 12px; }
+  .lede { color: var(--muted); font-style: italic; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:16px 18px; margin:16px 0; }
+  .defs { background:#f3f7f7; border-left:4px solid var(--teal); padding:10px 14px; border-radius:6px; margin:12px 0; }
+  .note { font-size:.92rem; color:var(--muted); }
+  .steps { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0; align-items:center; }
+  button { font: inherit; font-size:.95rem; padding:7px 12px; border:1px solid var(--teal); background:#fff; color:var(--teal); border-radius:6px; cursor:pointer; }
+  button.on { background:var(--teal); color:#fff; }
+  button:focus-visible { outline:3px solid #f0b400; outline-offset:2px; }
+  svg#map { width:100%; height:auto; display:block; background:#fdfdfb; border:1px solid var(--line); border-radius:8px; touch-action:none; }
+  .dot { cursor:grab; }
+  .dot.sel circle { stroke:var(--clay); stroke-width:3; }
+  .label { font-family: Georgia, serif; font-size:14px; fill:var(--ink); pointer-events:none; }
+  .label.sel { fill:var(--clay); font-weight:bold; }
+  .nbr { fill:none; stroke:var(--teal); stroke-width:2; stroke-dasharray:5 4; }
+  .arrow { stroke:var(--clay); stroke-width:2.5; marker-end:url(#arr); fill:none; }
+  .arrow2 { stroke:var(--teal); stroke-width:2.5; marker-end:url(#arr2); fill:none; }
+  .mono { font-family:'Courier New', monospace; }
+  table.nn { width:100%; border-collapse:collapse; font-size:.95rem; margin-top:6px; }
+  table.nn td { padding:6px 8px; border-bottom:1px solid #eef1f3; }
+  .vec { font-family:'Courier New', monospace; background:#f1f1ee; padding:8px 10px; border-radius:6px; margin:8px 0; }
+  .footer { margin-top:32px; font-size:.85rem; color:var(--muted); border-top:1px solid var(--line); padding-top:12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Words as points in a space</h1>
+  <p class="lede">Each word below is a point. Words that are used in similar ways sit close together. Drag any word and watch its neighbours change.</p>
+
+  <div class="card">
+    <div class="steps">
+      <span class="note">Selected word:</span>
+      <strong id="selName">cat</strong>
+      <span class="note">Tap any word on the map to select it.</span>
+    </div>
+
+    <svg id="map" viewBox="0 0 600 500" role="img" aria-label="Map of words in a two-dimensional space. Drag a word to move it.">
+      <defs>
+        <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#a4553a"/></marker>
+        <marker id="arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0f6e6e"/></marker>
+      </defs>
+      <g id="axes"></g>
+      <g id="links"></g>
+      <g id="arrows"></g>
+      <g id="points"></g>
+    </svg>
+
+    <h2>The selected word</h2>
+    <div id="vecBox" class="vec"></div>
+    <p class="note">These two numbers are the position of the word on the map. A real model gives each token hundreds of numbers, so the position has hundreds of coordinates instead of two.</p>
+
+    <h2>Nearest neighbours</h2>
+    <p class="note">The three closest words to the selected word, measured by straight-line distance on the map.</p>
+    <table class="nn" id="nnTable"></table>
+
+    <h2>Do pairs share a direction?</h2>
+    <div class="steps">
+      <button id="dirBtn" type="button" class="on">Show the two arrows</button>
+    </div>
+    <div id="dirNote" class="note"></div>
+  </div>
+
+  <h2>What the map shows</h2>
+  <div class="defs"><strong>Close means similar use.</strong> Animals sit together, colours sit together, and music words sit together. No one placed them there by hand.</div>
+  <div class="defs"><strong>Distance is measurable.</strong> The model can compute how far apart two words are, so “similar” becomes a calculation rather than a judgement.</div>
+  <div class="defs"><strong>Directions can carry relations.</strong> The step from General to Admiral can point the same way as the step from Army to Navy, because both move from land to sea within the same kind of institution.</div>
+
+  <h2>Why this map is a sketch</h2>
+  <p>The positions on this page are typed in by hand, in two dimensions, so the pattern can be seen at a glance. In a real model the positions are learned during training and have hundreds of dimensions. Some directions in those spaces match recognisable relations, but no single dimension has a clean label.</p>
+
+  <div class="footer">Simplified for teaching. The word positions are illustrative and are not taken from any trained model.</div>
+</main>
+
+<script>
+(function(){
+  var WORDS = [
+    {w:"cat",     x:-0.78, y:0.52, g:"animal"},
+    {w:"dog",     x:-0.62, y:0.70, g:"animal"},
+    {w:"horse",   x:-0.46, y:0.48, g:"animal"},
+    {w:"General", x:0.30,  y:0.55, g:"rank"},
+    {w:"Admiral", x:0.60,  y:0.20, g:"rank"},
+    {w:"Army",    x:0.24,  y:0.82, g:"force"},
+    {w:"Navy",    x:0.54,  y:0.47, g:"force"},
+    {w:"red",     x:-0.22, y:-0.70, g:"colour"},
+    {w:"blue",    x:-0.04, y:-0.86, g:"colour"},
+    {w:"green",   x:-0.38, y:-0.58, g:"colour"},
+    {w:"trombone",x:0.86,  y:-0.56, g:"music"},
+    {w:"violin",  x:0.72,  y:-0.78, g:"music"},
+    {w:"run",     x:-0.82, y:-0.44, g:"verb"},
+    {w:"jog",     x:-0.70, y:-0.30, g:"verb"},
+    {w:"sprint",  x:-0.94, y:-0.22, g:"verb"},
+    {w:"parliament", x:0.88, y:0.88, g:"politics"}
+  ];
+  var sel = 0;          // index of the selected word (cat)
+  var showArrows = true;
+  var NS = 'http://www.w3.org/2000/svg';
+  var PX0 = 30, PX1 = 570, PY0 = 30, PY1 = 470;
+
+  function toPx(x){ return PX0 + (x+1)/2 * (PX1-PX0); }
+  function toPy(y){ return PY0 + (1-y)/2 * (PY1-PY0); }
+  function fromPx(px){ return (px-PX0)/(PX1-PX0)*2 - 1; }
+  function fromPy(py){ return 1 - (py-PY0)/(PY1-PY0)*2; }
+  function clamp(v){ return Math.max(-1, Math.min(1, v)); }
+  function fmt(v){ return v.toFixed(2); }
+  function el(name, attrs){
+    var e = document.createElementNS(NS, name);
+    Object.keys(attrs||{}).forEach(function(k){ e.setAttribute(k, attrs[k]); });
+    return e;
+  }
+
+  function drawAxes(){
+    var g = document.getElementById('axes');
+    g.innerHTML = '';
+    g.appendChild(el('line', {x1:toPx(0), y1:PY0, x2:toPx(0), y2:PY1, stroke:'#e4e7ea'}));
+    g.appendChild(el('line', {x1:PX0, y1:toPy(0), x2:PX1, y2:toPy(0), stroke:'#e4e7ea'}));
+  }
+
+  function nearest(i, k){
+    var me = WORDS[i];
+    var list = WORDS.map(function(w, j){
+      return {j:j, d: Math.hypot(w.x-me.x, w.y-me.y)};
+    }).filter(function(o){ return o.j !== i; });
+    list.sort(function(a,b){ return a.d - b.d; });
+    return list.slice(0, k);
+  }
+
+  function drawPoints(){
+    var g = document.getElementById('points');
+    g.innerHTML = '';
+    WORDS.forEach(function(w, i){
+      var grp = el('g', {class: 'dot' + (i===sel?' sel':''), 'data-i': i});
+      var c = el('circle', {cx: toPx(w.x), cy: toPy(w.y), r: 8, fill: i===sel ? '#a4553a' : '#0f6e6e'});
+      var t = el('text', {x: toPx(w.x)+12, y: toPy(w.y)+5, class: 'label' + (i===sel?' sel':'')});
+      t.textContent = w.w;
+      grp.appendChild(c); grp.appendChild(t);
+      grp.addEventListener('pointerdown', function(ev){
+        ev.preventDefault();
+        sel = i;
+        grp.setPointerCapture && grp.setPointerCapture(ev.pointerId);
+        dragging = i;
+        refresh();
+      });
+      g.appendChild(grp);
+    });
+  }
+
+  var dragging = -1;
+
+  function drawLinks(){
+    var g = document.getElementById('links');
+    g.innerHTML = '';
+    var me = WORDS[sel];
+    nearest(sel, 3).forEach(function(o){
+      var w = WORDS[o.j];
+      g.appendChild(el('line', {x1:toPx(me.x), y1:toPy(me.y), x2:toPx(w.x), y2:toPy(w.y), class:'nbr'}));
+    });
+  }
+
+  function drawArrows(){
+    var g = document.getElementById('arrows');
+    g.innerHTML = '';
+    if (!showArrows) return;
+    var G = WORDS[3], A = WORDS[4], Ar = WORDS[5], N = WORDS[6];
+    g.appendChild(el('line', {x1:toPx(G.x), y1:toPy(G.y), x2:toPx(A.x), y2:toPy(A.y), class:'arrow'}));
+    g.appendChild(el('line', {x1:toPx(Ar.x), y1:toPy(Ar.y), x2:toPx(N.x), y2:toPy(N.y), class:'arrow2'}));
+  }
+
+  function renderVec(){
+    var w = WORDS[sel];
+    document.getElementById('vecBox').textContent = w.w + ' = [' + fmt(w.x) + ', ' + fmt(w.y) + ']';
+    document.getElementById('selName').textContent = w.w;
+  }
+
+  function renderNN(){
+    var rows = nearest(sel, 3).map(function(o){
+      var w = WORDS[o.j];
+      return '<tr><td class="mono">' + w.w + '</td><td class="mono">distance ' + o.d.toFixed(2) + '</td><td class="note">' + w.g + '</td></tr>';
+    });
+    document.getElementById('nnTable').innerHTML = rows.join('');
+  }
+
+  function renderDirNote(){
+    var G = WORDS[3], A = WORDS[4], Ar = WORDS[5], N = WORDS[6];
+    var d1 = [A.x-G.x, A.y-G.y], d2 = [N.x-Ar.x, N.y-Ar.y];
+    document.getElementById('dirNote').innerHTML =
+      'General → Admiral moves by [' + fmt(d1[0]) + ', ' + fmt(d1[1]) + '].<br>' +
+      'Army → Navy moves by [' + fmt(d2[0]) + ', ' + fmt(d2[1]) + '].<br>' +
+      'Drag any of the four words to change these arrows. When the two moves match, the pairs share a direction.';
+  }
+
+  function refresh(){
+    drawAxes();
+    drawLinks();
+    drawArrows();
+    drawPoints();
+    renderVec();
+    renderNN();
+    renderDirNote();
+  }
+
+  // dragging on the map
+  var svg = document.getElementById('map');
+  function svgCoords(ev){
+    var rect = svg.getBoundingClientRect();
+    var px = (ev.clientX - rect.left) / rect.width * 600;
+    var py = (ev.clientY - rect.top) / rect.height * 500;
+    return {px:px, py:py};
+  }
+  svg.addEventListener('pointermove', function(ev){
+    if (dragging < 0) return;
+    var c = svgCoords(ev);
+    WORDS[dragging].x = clamp(fromPx(c.px));
+    WORDS[dragging].y = clamp(fromPy(c.py));
+    refresh();
+  });
+  function endDrag(){ dragging = -1; }
+  svg.addEventListener('pointerup', endDrag);
+  svg.addEventListener('pointerleave', endDrag);
+  svg.addEventListener('pointercancel', endDrag);
+
+  document.getElementById('dirBtn').addEventListener('click', function(){
+    showArrows = !showArrows;
+    this.className = showArrows ? 'on' : '';
+    this.textContent = showArrows ? 'Hide the two arrows' : 'Show the two arrows';
+    drawArrows();
+  });
+
+  refresh();
+})();
+</script>
+</body>
+</html>
