@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Course B, Session 4: Choosing the next token (animated, with Try It)</title>
+<style>
+  :root { --ink:#1d1d1f; --mute:#5f6368; --line:#d7dadf; --bg:#fbfbf9; --card:#ffffff; --accent:#2b59c3; --warm:#c8552b; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: Georgia, "Times New Roman", serif; color:var(--ink); background:var(--bg); line-height:1.55; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 18px 48px; }
+  h1 { font-size: 1.35rem; margin: 0 0 4px; }
+  .sub { color: var(--mute); font-size: .95rem; margin: 0 0 18px; }
+  .stagebar { display:flex; gap:6px; flex-wrap:wrap; margin-bottom: 14px; }
+  .stagebar button { flex:1 1 auto; min-width: 0; padding:8px 6px; border:1px solid var(--line); background:#fff; border-radius:6px; font: 600 .8rem system-ui, sans-serif; cursor:pointer; color:var(--ink); }
+  .stagebar button.on { background: var(--accent); color:#fff; border-color: var(--accent); }
+  .card { background: var(--card); border:1px solid var(--line); border-radius: 10px; padding: 18px; }
+  .sentence { font-size: 1.15rem; margin: 6px 0 14px; }
+  .sentence .gap { display:inline-block; min-width: 4.5em; border-bottom: 2px solid var(--warm); text-align:center; color: var(--warm); font-weight:700; }
+  table { width:100%; border-collapse: collapse; font: .95rem system-ui, sans-serif; margin: 8px 0; }
+  th, td { text-align:left; padding: 7px 6px; border-bottom: 1px solid var(--line); }
+  th { font-size: .78rem; color: var(--mute); text-transform: uppercase; letter-spacing:.04em; }
+  td.num { font-variant-numeric: tabular-nums; }
+  .bar { height: 12px; background: var(--accent); border-radius: 3px; transition: width .6s ease; }
+  .bar.hit { background: var(--warm); }
+  .plain { font: .98rem system-ui, sans-serif; color: var(--ink); }
+  .note { font: .9rem system-ui, sans-serif; color: var(--mute); margin-top: 10px; }
+  .eq { font-family: "Courier New", monospace; background:#f1f2f4; padding: 8px 10px; border-radius:6px; display:inline-block; margin: 6px 0; font-size:.95rem; }
+  .ruler { position: relative; height: 34px; border:1px solid var(--line); border-radius:6px; background:#fff; margin: 10px 0 4px; overflow:hidden; }
+  .seg { position:absolute; top:0; bottom:0; font: 600 .72rem system-ui, sans-serif; color:#fff; display:flex; align-items:center; justify-content:center; overflow:hidden; white-space:nowrap; }
+  .pointer { position:absolute; top:-4px; bottom:-4px; width:3px; background:#000; transition: left .15s linear; }
+  .controls { display:flex; gap:8px; margin-top:16px; flex-wrap:wrap; }
+  .controls button, .try button { padding:9px 14px; border-radius:6px; border:1px solid var(--ink); background:#fff; font: 600 .9rem system-ui, sans-serif; cursor:pointer; }
+  .controls button.primary { background: var(--ink); color:#fff; }
+  .try { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); }
+  .try label { display:block; font: .9rem system-ui, sans-serif; margin: 10px 0 4px; }
+  .try input[type=range] { width: 100%; }
+  .pick { font: 700 1.05rem system-ui, sans-serif; margin-top: 10px; }
+  .counter { font: .85rem system-ui, sans-serif; color: var(--mute); margin-left: auto; align-self:center; }
+  footer { margin-top: 28px; font: .8rem system-ui, sans-serif; color: var(--mute); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Choosing the next token</h1>
+  <p class="sub">Course B, Session 4. The model scores every candidate next word, turns the scores into probabilities, and then draws one. Each stage explains one step. Use Back and Next, or Auto-play.</p>
+
+  <div class="stagebar" id="bar"></div>
+
+  <div class="card" id="stage"></div>
+
+  <div class="controls">
+    <button id="back">Back</button>
+    <button id="auto" class="primary">Auto-play</button>
+    <button id="next">Next</button>
+    <span class="counter" id="count"></span>
+  </div>
+</main>
+<footer style="max-width:760px;margin:0 auto;padding:0 18px 28px">Atlas of a Language Model · Course B, Session 4 · logit = raw score for a candidate word, before it is turned into a probability.</footer>
+
+<script>
+// Numbers match the Course B worked example and the token-loop MP4.
+const CANDS = [
+  { w: "shop",    z: 2.0 },
+  { w: "park",    z: 1.6 },
+  { w: "bus",     z: 0.9 },
+  { w: "lake",    z: 0.2 },
+  { w: "station", z: 0.6 }
+];
+const COLORS = ["#2b59c3", "#3d7d5a", "#8a5cb8", "#b08a1e", "#5f6368"];
+
+function softmax(zs) {
+  const ex = zs.map(z => Math.exp(z));
+  const total = ex.reduce((a, b) => a + b, 0);
+  return { ex, total, p: ex.map(e => e / total) };
+}
+function pct(x) { return (x * 100).toFixed(1) + "%"; }
+function f3(x) { return x.toFixed(3); }
+
+const STAGES = [
+  { title: "1. Scores", render: renderScores },
+  { title: "2. Probabilities", render: renderSoftmax },
+  { title: "3. Draw one", render: renderDraw },
+  { title: "4. Add it and repeat", render: renderAppend },
+  { title: "5. Try it yourself", render: renderTry }
+];
+let idx = 0, timer = null;
+const state = { r: 25, shopZ: 2.0 };
+
+function renderBar() {
+  const bar = document.getElementById("bar");
+  bar.innerHTML = "";
+  STAGES.forEach((s, i) => {
+    const b = document.createElement("button");
+    b.textContent = s.title;
+    if (i === idx) b.className = "on";
+    b.onclick = () => { stop(); idx = i; show(); };
+    bar.appendChild(b);
+  });
+  document.getElementById("count").textContent = (idx + 1) + " of " + STAGES.length;
+}
+
+function show() {
+  renderBar();
+  const el = document.getElementById("stage");
+  el.innerHTML = "";
+  STAGES[idx].render(el);
+}
+
+function renderScores(el) {
+  el.innerHTML = `
+    <div class="plain"><strong>Stage 1: scores.</strong> After the rain, she walked to the <span class="gap">___</span></div>
+    <p class="plain">For each candidate next token, the model produces a <strong>logit</strong>: a raw score. A higher logit means the model leans towards that word more. Logits can be negative and they do not add up to anything in particular.</p>
+    <table>
+      <tr><th>Candidate</th><th>Logit</th></tr>
+      ${CANDS.map(c => `<tr><td>${c.w}</td><td class="num">${c.z.toFixed(1)}</td></tr>`).join("")}
+    </table>
+    <p class="note">These five are the whole candidate list in this example. A real model scores tens of thousands of tokens at each position.</p>`;
+}
+
+function renderSoftmax(el) {
+  const s = softmax(CANDS.map(c => c.z));
+  el.innerHTML = `
+    <div class="plain"><strong>Stage 2: softmax.</strong> Softmax turns the logits into probabilities that add up to 100%.</div>
+    <div class="eq">P(word i) = e<sup>logit i</sup> ÷ (sum of e<sup>logit j</sup> over all candidates j)</div>
+    <p class="note"><em>e</em> is Euler's number, about 2.718. Each logit is turned into e<sup>logit</sup>, which is always positive. Then each one is divided by the total, so the results are shares of the whole.</p>
+    <table>
+      <tr><th>Word</th><th>Logit</th><th>e<sup>logit</sup></th><th>Probability</th><th></th></tr>
+      ${CANDS.map((c, i) => `<tr>
+        <td>${c.w}</td><td class="num">${c.z.toFixed(1)}</td>
+        <td class="num">${s.ex[i].toFixed(3)}</td>
+        <td class="num">${pct(s.p[i])}</td>
+        <td style="width:30%"><div class="bar" style="width:${(s.p[i]*100).toFixed(1)}%"></div></td></tr>`).join("")}
+      <tr><td><strong>Total</strong></td><td></td><td class="num">${s.total.toFixed(3)}</td><td class="num">100.0%</td><td></td></tr>
+    </table>
+    <p class="note">Check: shop's e<sup>2.0</sup> is 7.389; divided by the total 17.845 gives 41.4%.</p>`;
+}
+
+function renderDraw(el) {
+  const s = softmax(CANDS.map(c => c.z));
+  let start = 0;
+  const segs = CANDS.map((c, i) => {
+    const w = s.p[i] * 100;
+    const seg = { w: c.z, from: start, to: start + w, color: COLORS[i], label: c.w };
+    start += w; return seg;
+  });
+  const r = state.r;
+  const pick = segs.find(sg => r >= sg.from && r < sg.to) || segs[segs.length - 1];
+  el.innerHTML = `
+    <div class="plain"><strong>Stage 3: draw one.</strong> The model picks a random number from 0 to 100. The word whose slice it falls into is chosen. A bigger slice means a bigger chance.</div>
+    <div class="ruler" id="ruler">
+      ${segs.map(sg => `<div class="seg" style="left:${sg.from}%;width:${sg.to-sg.from}%;background:${sg.color}">${sg.label}</div>`).join("")}
+      <div class="pointer" id="ptr" style="left:${r}%"></div>
+    </div>
+    <div class="try">
+      <label>Random number: <strong id="rlab">${r}</strong></label>
+      <input type="range" min="0" max="99" value="${r}" id="rslide">
+      <div class="pick" id="rpick">The random number ${r} lands in <span style="color:${pick.color}">${pick.label}</span>. The model writes "${pick.label}".</div>
+    </div>
+    <p class="note">Each slice is the probability from Stage 2 (shop 41.4%, park 27.8%, bus 13.8%, lake 6.8%, station 10.2%). Drag the slider to see which word each number picks.</p>`;
+  document.getElementById("rslide").oninput = e => { state.r = +e.target.value; updDraw(); };
+}
+
+function updDraw() {
+  const s = softmax(CANDS.map(c => c.z));
+  const r = state.r;
+  let start = 0, pick = null;
+  CANDS.forEach((c, i) => {
+    const from = start, to = start + s.p[i] * 100;
+    start = to;
+    if (!pick && r >= from && r < to) pick = { label: c.w, color: COLORS[i] };
+  });
+  if (!pick) pick = { label: CANDS[4].w, color: COLORS[4] };
+  document.getElementById("ptr").style.left = r + "%";
+  document.getElementById("rlab").textContent = r;
+  document.getElementById("rpick").innerHTML = `The random number ${r} lands in <span style="color:${pick.color}">${pick.label}</span>. The model writes "${pick.label}".`;
+}
+
+function updTry() {
+  const zs = CANDS.map((c, i) => i === 0 ? state.shopZ : c.z);
+  const s = softmax(zs);
+  document.getElementById("zlab").textContent = state.shopZ.toFixed(1);
+  const rows = document.querySelectorAll("#stage table tr");
+  for (let i = 0; i < CANDS.length; i++) {
+    const tds = rows[i + 1].querySelectorAll("td");
+    tds[1].textContent = zs[i].toFixed(1);
+    tds[2].textContent = pct(s.p[i]);
+    tds[3].querySelector(".bar").style.width = (s.p[i] * 100).toFixed(1) + "%";
+  }
+}
+
+function renderAppend(el) {
+  el.innerHTML = `
+    <div class="plain"><strong>Stage 4: add it and repeat.</strong> The chosen word is added to the sentence. The whole sentence then goes back in, and the model scores the next candidates.</div>
+    <p class="plain" style="margin-top:10px">After the rain, she walked to the <strong>shop</strong> and <span class="gap">___</span></p>
+    <table>
+      <tr><th>Candidate after "shop"</th><th>Logit</th><th>e<sup>logit</sup></th><th>Probability</th></tr>
+      <tr><td>and</td><td class="num">1.5</td><td class="num">4.482</td><td class="num">40.0%</td></tr>
+    </table>
+    <p class="note">Only one row is shown here. The other candidates share the remaining 60%, so the probabilities are for the whole list. The loop keeps running, one word at a time, until it reaches a stopping point such as a full stop.</p>`;
+}
+
+function renderTry(el) {
+  const zs = CANDS.map((c, i) => i === 0 ? state.shopZ : c.z);
+  const s = softmax(zs);
+  el.innerHTML = `
+    <div class="plain"><strong>Stage 5: try it.</strong> Change the logit for <em>shop</em> and watch the probabilities for the other words move. A logit is raw, so the other probabilities change because the total changes, not because their logits did.</div>
+    <div class="try">
+      <label>Logit for "shop": <strong id="zlab">${state.shopZ.toFixed(1)}</strong></label>
+      <input type="range" min="-1" max="4" step="0.1" value="${state.shopZ}" id="zslide">
+      <table>
+        <tr><th>Word</th><th>Logit</th><th>Probability</th><th></th></tr>
+        ${CANDS.map((c, i) => `<tr><td>${c.w}</td><td class="num">${zs[i].toFixed(1)}</td>
+          <td class="num">${pct(s.p[i])}</td>
+          <td style="width:35%"><div class="bar" style="width:${(s.p[i]*100).toFixed(1)}%"></div></td></tr>`).join("")}
+      </table>
+      <p class="note">Try this: set shop to 4.0 and see how shop's share climbs. Set it to -1.0 and see how the other words gain. The probabilities always add up to 100%.</p>
+    </div>`;
+  document.getElementById("zslide").oninput = e => { state.shopZ = +e.target.value; updTry(); };
+}
+
+function stop() { if (timer) { clearInterval(timer); timer = null; document.getElementById("auto").textContent = "Auto-play"; } }
+document.getElementById("next").onclick = () => { stop(); idx = (idx + 1) % STAGES.length; show(); };
+document.getElementById("back").onclick = () => { stop(); if (idx > 0) { idx--; show(); } };
+document.getElementById("auto").onclick = () => {
+  if (timer) { stop(); return; }
+  document.getElementById("auto").textContent = "Pause";
+  if (idx >= STAGES.length - 1) idx = 0;
+  show();
+  timer = setInterval(() => {
+    if (idx >= STAGES.length - 1) { stop(); return; }
+    idx++; show();
+  }, 7000);
+};
+show();
+</script>
+</body>
+</html>
