@@ -16,6 +16,7 @@
   .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:16px 18px; margin:16px 0; }
   .defs { background:#f3f7f7; border-left:4px solid var(--teal); padding:10px 14px; border-radius:6px; margin:12px 0; }
   .note { font-size:.92rem; color:var(--muted); }
+  .status { font-size:.95rem; color:var(--clay); min-height:1.2em; }
   label { display:block; font-size:.95rem; margin-bottom:6px; }
   textarea { width:100%; font: 1.05rem Georgia, serif; padding:10px 12px; border:1px solid var(--line); border-radius:8px; min-height:70px; resize:vertical; color:var(--ink); }
   textarea:focus-visible { outline:3px solid #f0b400; outline-offset:1px; }
@@ -26,7 +27,6 @@
   .chip { display:inline-flex; flex-direction:column; align-items:center; min-width:34px; }
   .piece { padding:5px 8px; border-radius:6px; font-family:'Courier New', monospace; font-size:1rem; border:1px solid #c9d6d6; background:#e6f2f2; white-space:pre; }
   .piece.alt { background:#f5ead9; border-color:#dcc49d; }
-  .piece.fallback { background:#f6dfd6; border-color:#d9a58f; }
   .id { font-family:'Courier New', monospace; font-size:.78rem; color:var(--muted); margin-top:3px; }
   .stats { display:grid; grid-template-columns: repeat(3, 1fr); gap:10px; margin-top:14px; }
   .stat { border:1px solid var(--line); border-radius:8px; padding:10px; text-align:center; background:#fff; }
@@ -42,7 +42,7 @@
 <body>
 <main>
   <h1>How text becomes tokens and numbers</h1>
-  <p class="lede">Type any sentence. The page splits it into tokens the way a model does, then shows the number each token becomes.</p>
+  <p class="lede">Type any sentence. The page splits it with a real published tokeniser, then shows the number each token becomes.</p>
 
   <div class="card">
     <label for="txt">Your text</label>
@@ -51,14 +51,14 @@
       <button onclick="setText('The orchestra rehearsed in Lisbon.')">Orchestra sentence</button>
       <button onclick="setText('the orchestra rehearsed in lisbon.')">Same, all lower case</button>
       <button onclick="setText('Tchaikovsky wrote The Nutcracker.')">A rare name</button>
-      <button onclick="setText('The general crossed the river at dawn.')">General sentence</button>
+      <button onclick="setText('Don Quijote lived in La Mancha.')">Don Quijote</button>
     </div>
+    <div id="status" class="status" role="status"></div>
 
     <div id="chips" class="chips" aria-live="polite"></div>
     <div class="legend">
-      Blue pieces are in the model's vocabulary.
-      <span class="sw" style="background:#f5ead9"></span>Beige pieces are also in the vocabulary (a different spacing or capital).
-      <span class="sw" style="background:#f6dfd6"></span>Red pieces are single characters, used when nothing longer fits.
+      Each box is one token. The number underneath is its position in the tokeniser's vocabulary.
+      <span class="sw" style="background:#f5ead9"></span>Beige marks a token that starts with a space or a capital letter.
     </div>
 
     <div class="stats">
@@ -75,77 +75,51 @@
   <h2>What to notice</h2>
   <div class="defs"><strong>Spaces stick to the token after them.</strong> “ orchestra” includes the space in front of it, so it is a different token from “orchestra” at the start of a sentence.</div>
   <div class="defs"><strong>Capitals change the tokens.</strong> Try “The” against “the”. They have different numbers, so the model treats them as different pieces, even though a reader would see the same word.</div>
-  <div class="defs"><strong>Rare words break up.</strong> Names and unusual words are split into smaller pieces. “Tchaikovsky” needs several tokens, and each one has been seen far less often in training.</div>
-  <div class="defs"><strong>Count matters.</strong> A model's limits and its costs are measured in tokens, not words. Roughly three tokens cover four words of ordinary English, but unusual text uses more.</div>
+  <div class="defs"><strong>Common words stay whole; rarer words break up.</strong> Names and unusual words are split into a few pieces, each of which has been seen many times in training.</div>
+  <div class="defs"><strong>Count matters.</strong> A model's limits and its costs are measured in tokens, not words. Ordinary English averages a little more than one token per word, and unusual text uses more.</div>
 
-  <h2>Why the splits look the way they do</h2>
-  <p>A real model's vocabulary is built from a large body of text before training. The most frequent fragments get their own entry, and rarer ones are built up from smaller pieces. This page uses a small hand-made list of about sixty entries so you can see the mechanism. A real vocabulary has between 50,000 and 100,000 entries, so real splits are often more sensible than the ones shown here.</p>
-  <p>The page splits text greedily: at each point it takes the longest piece in the list that matches, then moves on. Anything that fits no entry falls back to a single character.</p>
+  <h2>How the splits are made</h2>
+  <p>Before training, the tokeniser is built from a large body of text. The most frequent pairs of pieces are merged into single entries, again and again, until the vocabulary reaches its target size. When you type a sentence, the tokeniser applies those merges in the same learned order, so the splits follow the patterns of the training text.</p>
+  <p>This page uses the tokeniser from the GPT-4o family (its o200k_base vocabulary), which has about 200,000 entries. Claude uses its own tokeniser, so the splits here may differ from the ones Claude would produce, but the principle is the same.</p>
 
-  <div class="footer">Simplified for teaching. The vocabulary and token numbers on this page are invented for illustration and do not match any real model.</div>
+  <div class="footer">Splits are produced by a real tokeniser package, gpt-tokenizer, loaded from cdn.jsdelivr.net. Pieces that cut a multi-byte character can show as a replacement symbol.</div>
 </main>
 
-<script>
-(function(){
-  // Illustrative vocabulary: piece -> number. Pieces are case-sensitive; a leading space is part of the piece.
-  var VOCAB = new Map([
-    ["The",1002],[" The",1012],["the",1050],[" the",1001],
-    [" orchestra",1003],[" rehe",1004],["arsed",1005],[" in",1006],
-    [" Lis",1007],["bon",1008],[".",1009],["!",1010],["?",1011],
-    [" general",1015],[" crossed",1016],[" river",1017],[" at",1013],[" dawn",1014],
-    [" his",1018],[" troops",1019],[" followed",1020],[" and",1021],
-    ["Tch",1030],["aik",1031],["ov",1032],["sky",1033],[" wrote",1034],[" Nut",1035],["cracker",1036],
-    [" lisbon",1037],["lis",1038],
-    [" a",1042],[" an",1043],[" to",1044],[" is",1045],[" of",1046],[" ",1047],
-    ["ing",1048],["ed",1049],["un",1051],["believ",1052],["able",1053],["ly",1054],
-    [" it",1055],[" was",1056],[" Paris",1057],[" Par",1058],["is",1059]
-  ]);
-  var MAXLEN = 0;
-  VOCAB.forEach(function(v,k){ if (k.length>MAXLEN) MAXLEN = k.length; });
-
-  function tokenise(text){
-    var out = [], i = 0;
-    while (i < text.length){
-      var found = null;
-      for (var L = Math.min(MAXLEN, text.length - i); L >= 1; L--){
-        var piece = text.substr(i, L);
-        if (VOCAB.has(piece)){ found = piece; break; }
-      }
-      if (found){
-        out.push({t: found, id: VOCAB.get(found), kind: 'known'});
-        i += found.length;
-      } else {
-        var ch = text[i];
-        out.push({t: ch, id: 100000 + ch.codePointAt(0), kind: 'fallback'});
-        i += 1;
-      }
-    }
-    return out;
+<script type="module">
+  const statusEl = document.getElementById('status');
+  let enc = null;
+  try {
+    statusEl.textContent = 'Loading the tokeniser…';
+    enc = await import('https://cdn.jsdelivr.net/npm/gpt-tokenizer@4.1.2/esm/encoding/o200k_base.js');
+    statusEl.textContent = '';
+    render();
+  } catch (e) {
+    statusEl.textContent = 'The tokeniser could not be loaded. Check your connection and reload the page.';
   }
 
   function esc(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/ /g,'\u00a0'); }
 
   function render(){
-    var text = document.getElementById('txt').value;
-    var toks = tokenise(text);
-    var chips = document.getElementById('chips');
-    chips.innerHTML = toks.map(function(tk){
-      var cls = 'piece' + (tk.kind==='fallback' ? ' fallback' : (tk.t!==tk.t.trim() || /^[A-Z]/.test(tk.t) ? ' alt' : ''));
-      var shown = tk.t === '' ? '∅' : esc(tk.t);
-      return '<div class="chip"><span class="'+cls+'">'+shown+'</span><span class="id">'+tk.id+'</span></div>';
+    if (!enc) return;
+    const text = document.getElementById('txt').value;
+    const ids = enc.encode(text);
+    const chips = document.getElementById('chips');
+    chips.innerHTML = ids.map(function(id){
+      const piece = enc.decode([id]);
+      const alt = piece !== piece.trimStart() || /^[A-Z]/.test(piece);
+      const shown = piece === '' ? '∅' : esc(piece);
+      return '<div class="chip"><span class="piece' + (alt ? ' alt' : '') + '">' + shown + '</span><span class="id">' + id + '</span></div>';
     }).join('');
 
-    var words = text.trim() === '' ? 0 : text.trim().split(/\s+/).length;
+    const words = text.trim() === '' ? 0 : text.trim().split(/\s+/).length;
     document.getElementById('sChars').textContent = text.length;
-    document.getElementById('sTokens').textContent = toks.length;
+    document.getElementById('sTokens').textContent = ids.length;
     document.getElementById('sWords').textContent = words;
-    document.getElementById('numbers').textContent = '[' + toks.map(function(tk){ return tk.id; }).join(', ') + ']';
+    document.getElementById('numbers').textContent = '[' + ids.join(', ') + ']';
   }
 
   window.setText = function(s){ document.getElementById('txt').value = s; render(); };
   document.getElementById('txt').addEventListener('input', render);
-  render();
-})();
 </script>
 </body>
 </html>
