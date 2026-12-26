@@ -511,6 +511,172 @@
   }
   function softmax1(k, p, tau) { return softmaxT(k === 7 ? tau : 1); }
 
+
+  /* ---------- sound: generated music and browser narration ---------- */
+  var AU = { on: false, music: true, narr: true, vol: 0.8, ctx: null, nodes: null, chord: null, chordStage: -1, voice: null };
+  var NR = { stage: -1, speaking: false, started: false, token: 0, scale: 1, deadline: 0, failed: false, wait: 0 };
+  var CHORDS = [[45, 52, 59, 64], [41, 48, 55, 60, 64], [48, 55, 59, 62, 64], [43, 50, 57, 62], [45, 52, 57, 60, 64], [41, 48, 53, 57, 64], [50, 57, 60, 64, 67], [43, 50, 55, 59, 62], [45, 52, 57, 60, 64, 67]];
+  var PLUCK_P = [0.25, 0.3, 0.3, 0.35, 0.55, 0.4, 0.35, 0.4, 0.5];
+  var PSCALE = [69, 72, 74, 76, 79, 81];
+  var haveSpeech = !!(window.speechSynthesis && window.SpeechSynthesisUtterance);
+  function mtof(m) { return 440 * Math.pow(2, (m - 69) / 12); }
+
+  function audioInit() {
+    if (AU.ctx) { if (AU.ctx.state === 'suspended') AU.ctx.resume(); return true; }
+    var AC = window.AudioContext || window.webkitAudioContext; if (!AC) return false;
+    try {
+      var ctx = new AC(), master = ctx.createGain(); master.gain.value = 0; master.connect(ctx.destination);
+      var dry = ctx.createGain(); dry.gain.value = 0.8; dry.connect(master);
+      var conv = ctx.createConvolver(), len = Math.floor(ctx.sampleRate * 2.8), buf = ctx.createBuffer(2, len, ctx.sampleRate);
+      for (var c = 0; c < 2; c++) { var d = buf.getChannelData(c); for (var i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.6); }
+      conv.buffer = buf; var wet = ctx.createGain(); wet.gain.value = 0.7; conv.connect(wet); wet.connect(master);
+      var pad = ctx.createGain(), lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 800; lp.Q.value = 0.5;
+      pad.connect(lp); lp.connect(dry); lp.connect(conv);
+      var lfo = ctx.createOscillator(), lg = ctx.createGain(); lfo.frequency.value = 0.07; lg.gain.value = 260; lfo.connect(lg); lg.connect(lp.frequency); lfo.start();
+      AU.ctx = ctx; AU.nodes = { master: master, dry: dry, conv: conv, pad: pad };
+      AU.timer = setInterval(pluckTick, 650);
+      return true;
+    } catch (e) { AU.ctx = null; return false; }
+  }
+  function setChord(k) {
+    var ctx = AU.ctx; if (!ctx) return;
+    var t = ctx.currentTime, old = AU.chord, g = ctx.createGain(), oscs = [];
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + 3); g.connect(AU.nodes.pad);
+    CHORDS[k].forEach(function (m) {
+      [['sine', 1, 0.07], ['triangle', 1.004, 0.03]].forEach(function (p) {
+        var o = ctx.createOscillator(), og = ctx.createGain(); o.type = p[0]; o.frequency.value = mtof(m) * p[1]; og.gain.value = p[2];
+        o.connect(og); og.connect(g); o.start(t); oscs.push(o);
+      });
+    });
+    if (old) {
+      old.g.gain.cancelScheduledValues(t); old.g.gain.setValueAtTime(old.g.gain.value, t); old.g.gain.linearRampToValueAtTime(0, t + 3);
+      setTimeout(function () { old.oscs.forEach(function (o) { try { o.stop(); } catch (e) { } }); }, 3500);
+    }
+    AU.chord = { g: g, oscs: oscs }; AU.chordStage = k;
+  }
+  function pluckTick() {
+    if (!AU.ctx || !AU.on || !AU.music || !playing || !active) return;
+    if (Math.random() > PLUCK_P[Math.max(0, curStage)]) return;
+    var ctx = AU.ctx, t = ctx.currentTime, m = PSCALE[Math.floor(Math.random() * PSCALE.length)]; if (Math.random() < 0.3) m -= 12;
+    var g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.16, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + 2.4);
+    [[1, 'sine', 1], [2, 'triangle', 0.25]].forEach(function (p) {
+      var o = ctx.createOscillator(), og = ctx.createGain(); o.type = p[1]; o.frequency.value = mtof(m) * p[0]; og.gain.value = p[2];
+      o.connect(og); og.connect(g); o.start(t); o.stop(t + 2.6);
+    });
+    var out = g;
+    if (ctx.createStereoPanner) { var pan = ctx.createStereoPanner(); pan.pan.value = Math.random() * 1.4 - 0.7; g.connect(pan); out = pan; }
+    out.connect(AU.nodes.dry); out.connect(AU.nodes.conv);
+  }
+
+  function narrRate() { return speed < 1 ? 0.85 : (speed > 1 ? 1.15 : 0.95); }
+  function narrText(k) {
+    var st = STAGES[k], title = st.title + (/[?!.]$/.test(st.title) ? ' ' : '. ');
+    return ('Part ' + (k + 1) + ', ' + title + st.text).replace(/KV cache/g, 'K V cache').replace(/RoPE/g, 'Rope').replace(/\s+/g, ' ');
+  }
+  function cancelSpeech() {
+    NR.token++; clearTimeout(NR.wait); NR.speaking = false; NR.scale = 1;
+    if (haveSpeech) { try { window.speechSynthesis.cancel(); } catch (e) { } }
+  }
+  function failSpeech(why) {
+    cancelSpeech(); NR.failed = true;
+    if (ui.astat) ui.astat.textContent = 'Narration is not available here, so the captions carry the story. Music still plays.';
+    dirty = true; kick();
+  }
+  function speakChain(parts, i, tok, rate) {
+    if (tok !== NR.token) return;
+    if (i >= parts.length) { NR.speaking = false; NR.scale = 1; dirty = true; kick(); return; }
+    var u = new window.SpeechSynthesisUtterance(parts[i].trim());
+    u.lang = 'en-GB'; if (AU.voice) { u.voice = AU.voice; u.lang = AU.voice.lang; }
+    u.rate = rate; u.volume = AU.vol; u.pitch = 1;
+    u.onstart = function () { NR.started = true; };
+    u.onend = function () { speakChain(parts, i + 1, tok, rate); };
+    u.onerror = function (ev) { if (tok !== NR.token) return; if (ev && (ev.error === 'canceled' || ev.error === 'interrupted')) return; failSpeech(ev && ev.error); };
+    try { window.speechSynthesis.resume(); window.speechSynthesis.speak(u); } catch (e) { failSpeech('speak'); return; }
+    if (i === 0) setTimeout(function () { if (tok === NR.token && !NR.started) failSpeech('no-start'); }, 5000);
+  }
+  function startSpeech(k) {
+    cancelSpeech(); NR.stage = k; NR.speaking = true; NR.started = false;
+    var tok = NR.token, rate = narrRate(), text = narrText(k), words = text.split(' ').length, est = words / (2.5 * rate) + 1;
+    NR.scale = clamp(DUR[k] / est, 0.2, 1); NR.deadline = performance.now() + (est * 1.8 + 8) * 1000;
+    var parts = text.match(/[^.!?]+[.!?]+[\u201D"]?\s*|[^.!?]+$/g) || [text];
+    NR.wait = setTimeout(function () { if (tok === NR.token) speakChain(parts, 0, tok, rate); }, 250);
+  }
+  function audioReset() { if (NR.speaking || NR.stage !== -1) cancelSpeech(); NR.stage = -1; }
+  function audioSync() {
+    var want = AU.on && playing && active;
+    if (AU.ctx) {
+      var target = want && AU.music ? AU.vol * 0.42 * (NR.speaking ? 0.5 : 1) : 0;
+      AU.nodes.master.gain.setTargetAtTime(target, AU.ctx.currentTime, 0.5);
+      if (want && AU.music && curStage >= 0 && AU.chordStage !== curStage) setChord(curStage);
+    }
+    if (!haveSpeech) return;
+    if (!(want && AU.narr) || NR.failed) { if (NR.speaking || NR.stage !== -1) cancelSpeech(); NR.stage = -1; return; }
+    if (NR.stage !== curStage && curStage >= 0) startSpeech(curStage);
+  }
+  function pickVoice(vs) {
+    var good = /natural|online|google uk|daniel|serena|kate|libby|sonia|ryan|arthur|martha/i, i;
+    for (i = 0; i < vs.length; i++) if (/^en-GB/i.test(vs[i].lang) && good.test(vs[i].name)) return vs[i];
+    for (i = 0; i < vs.length; i++) if (/^en-GB/i.test(vs[i].lang)) return vs[i];
+    for (i = 0; i < vs.length; i++) if (good.test(vs[i].name)) return vs[i];
+    return vs[0];
+  }
+  function loadVoices() {
+    if (!haveSpeech || !ui.voice) return;
+    var vs = window.speechSynthesis.getVoices().filter(function (v) { return /^en/i.test(v.lang); });
+    if (!vs.length) return;
+    if (ui.voice.options.length !== vs.length) {
+      ui.voice.innerHTML = '';
+      vs.forEach(function (v, i) { var o = document.createElement('option'); o.value = String(i); o.textContent = v.name + ' (' + v.lang + ')'; ui.voice.appendChild(o); });
+    }
+    if (!AU.voice || vs.indexOf(AU.voice) < 0) AU.voice = pickVoice(vs);
+    ui.voice.selectedIndex = Math.max(0, vs.indexOf(AU.voice)); ui.voice.hidden = vs.length < 2; ui.voice._vs = vs;
+  }
+  function paintSound() {
+    ui.snd.textContent = AU.on ? 'Sound: on' : 'Turn sound on'; ui.snd.setAttribute('aria-pressed', AU.on ? 'true' : 'false');
+    ui.snd.classList.toggle('primary', !AU.on);
+  }
+  function buildAudioUI() {
+    if (document.getElementById('jy-audio')) return;
+    var st = document.createElement('style');
+    st.textContent = '.jy-audio{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 0 14px;padding:10px 12px;border:1px solid var(--border,#26354F);border-radius:12px;background:var(--surface,#121D30);font:600 .85rem var(--font-ui)}' +
+      '.jy-audio .jy-chk,.jy-audio .jy-vol{display:inline-flex;align-items:center;gap:6px;color:var(--text,#E8EAF1);min-height:44px}' +
+      '.jy-audio input[type=checkbox]{width:20px;height:20px;accent-color:var(--brass,#D8A657)}' +
+      '.jy-audio input[type=range]{accent-color:var(--brass,#D8A657);width:110px}' +
+      '.jy-audio select{max-width:210px}' +
+      '.jy-astat{flex:1 1 100%;font:.8rem var(--font-ui);color:var(--text-dim,#9FB0C9)}' +
+      '@media (max-width:820px){.jy-audio .jy-btn{flex:1 1 100%}.jy-audio select{max-width:100%;flex:1 1 100%}}';
+    document.head.appendChild(st);
+    var bar = document.createElement('div'); bar.className = 'jy-audio'; bar.id = 'jy-audio'; bar.setAttribute('role', 'group'); bar.setAttribute('aria-label', 'Sound');
+    bar.innerHTML = '<button type="button" class="jy-btn primary" id="jy-snd" aria-pressed="false">Turn sound on</button>' +
+      '<label class="jy-chk"><input type="checkbox" id="jy-narr" checked> Narration</label>' +
+      '<label class="jy-chk"><input type="checkbox" id="jy-mus" checked> Music</label>' +
+      '<label class="jy-vol">Volume <input type="range" id="jy-vol" min="0" max="100" value="80" aria-label="Volume"></label>' +
+      '<select id="jy-voice" class="jy-speed" aria-label="Narration voice" hidden></select>' +
+      '<span class="jy-astat" id="jy-astat" aria-live="polite">Sound is off. Turn it on for narration and music; with narration on, each part waits for the voice to finish.</span>';
+    var anchor = document.getElementById('jy-dots'); anchor.parentNode.insertBefore(bar, anchor.nextSibling);
+  }
+  function wireAudio() {
+    ui.snd = document.getElementById('jy-snd'); ui.narrCb = document.getElementById('jy-narr'); ui.musCb = document.getElementById('jy-mus');
+    ui.volR = document.getElementById('jy-vol'); ui.voice = document.getElementById('jy-voice'); ui.astat = document.getElementById('jy-astat');
+    if (!haveSpeech) { ui.narrCb.checked = false; ui.narrCb.disabled = true; AU.narr = false; }
+    else { loadVoices(); try { window.speechSynthesis.addEventListener('voiceschanged', loadVoices); } catch (e) { } }
+    ui.snd.addEventListener('click', function () {
+      AU.on = !AU.on;
+      if (AU.on) {
+        var ok = audioInit();
+        ui.astat.textContent = ok ? (haveSpeech ? 'Sound is on. It plays while the film plays.' : 'Music is on. This browser has no built-in narration voice, so the captions tell the story.') : 'This browser could not start audio.';
+        if (!ok) AU.music = false;
+        NR.failed = false; audioReset(); if (!playing) togglePlay();
+      } else { audioReset(); ui.astat.textContent = 'Sound is off.'; }
+      paintSound(); dirty = true; kick(); audioSync();
+    });
+    ui.narrCb.addEventListener('change', function () { AU.narr = ui.narrCb.checked; audioReset(); NR.failed = false; dirty = true; kick(); audioSync(); });
+    ui.musCb.addEventListener('change', function () { AU.music = ui.musCb.checked; dirty = true; kick(); audioSync(); });
+    ui.volR.addEventListener('input', function () { AU.vol = Number(ui.volR.value) / 100; audioSync(); });
+    ui.voice.addEventListener('change', function () { var vs = ui.voice._vs || []; AU.voice = vs[ui.voice.selectedIndex] || AU.voice; audioReset(); dirty = true; kick(); audioSync(); });
+    paintSound();
+  }
+
   /* ---------- UI ---------- */
   function setCaption(k) {
     if (k === curStage) return; curStage = k; var st = STAGES[k];
@@ -529,10 +695,11 @@
       var order = h.probs.map(function (v, i) { return [v, i]; }).sort(function (a, b) { return b[0] - a[0]; }).slice(0, 3);
       ui.hud.innerHTML = '<b>temperature \u03C4 = ' + h.tau.toFixed(1) + '</b>' + order.map(function (e) { return '<span>\u00B7' + CAND[e[1]] + ' ' + Math.round(e[0] * 100) + '%</span>'; }).join('');
     } else ui.hud.hidden = true;
+    audioSync();
   }
 
-  function setTime(t) { stopAt = null; T = clamp(t, 0, TOTAL); dirty = true; if (S) { update(); S.renderer.render(S.scene, S.cam); } syncUI(); }
-  function goStage(k, autoStop) { k = clamp(k, 0, DUR.length - 1); T = START[k] + 0.001; stopAt = autoStop === false ? null : START[k] + DUR[k] - 0.01; if (!playing) { playing = true; lastNow = 0; } dirty = true; kick(); }
+  function setTime(t) { audioReset(); stopAt = null; T = clamp(t, 0, TOTAL); dirty = true; if (S) { update(); S.renderer.render(S.scene, S.cam); } syncUI(); }
+  function goStage(k, autoStop) { audioReset(); k = clamp(k, 0, DUR.length - 1); T = START[k] + 0.001; stopAt = autoStop === false ? null : START[k] + DUR[k] - 0.01; if (!playing) { playing = true; lastNow = 0; } dirty = true; kick(); }
   function togglePlay() {
     if (playing) { playing = false; stopAt = null; } else { if (T >= TOTAL - 0.01) T = 0; playing = true; lastNow = 0; stopAt = null; }
     dirty = true; kick(); syncUI();
@@ -542,7 +709,11 @@
     raf = 0; if (!active || !S) return;
     if (document.hidden) { lastNow = 0; kick(); return; }
     if (playing) {
-      if (!lastNow) lastNow = now; var dt = Math.min(0.1, (now - lastNow) / 1000); lastNow = now; T += dt * speed;
+      if (!lastNow) lastNow = now; var dt = Math.min(0.1, (now - lastNow) / 1000); lastNow = now;
+      var k0 = stageAt(T), sc = (NR.speaking && NR.stage === k0) ? NR.scale : 1;
+      T += dt * speed * sc;
+      if (NR.speaking && now > NR.deadline) cancelSpeech();
+      if (NR.speaking && NR.stage === k0) { var endK = (k0 < DUR.length - 1 ? START[k0] + DUR[k0] : TOTAL) - 0.02; if (T > endK) T = endK; }
       if (stopAt != null && T >= stopAt) { T = stopAt; playing = false; stopAt = null; }
       if (T >= TOTAL) { T = TOTAL; playing = false; }
       dirty = true;
@@ -564,9 +735,9 @@
     ui.play.addEventListener('click', togglePlay);
     ui.next.addEventListener('click', function () { goStage(Math.min(stageAt(T) + 1, DUR.length - 1)); });
     ui.prev.addEventListener('click', function () { var k = stageAt(T); goStage(T - START[k] > 1.5 ? k : Math.max(k - 1, 0)); });
-    ui.restart.addEventListener('click', function () { T = 0; stopAt = null; playing = true; lastNow = 0; dirty = true; kick(); });
+    ui.restart.addEventListener('click', function () { audioReset(); T = 0; stopAt = null; playing = true; lastNow = 0; dirty = true; kick(); });
     ui.scrub.max = String(Math.round(TOTAL * 100));
-    ui.scrub.addEventListener('input', function () { stopAt = null; T = Number(ui.scrub.value) / 100; lastLast(); dirty = true; kick(); });
+    ui.scrub.addEventListener('input', function () { audioReset(); stopAt = null; T = Number(ui.scrub.value) / 100; lastLast(); dirty = true; kick(); });
     ui.speed.addEventListener('change', function () { speed = Number(ui.speed.value); });
     ui.dots.forEach(function (d, i) { d.addEventListener('click', function () { goStage(i); }); });
     document.addEventListener('keydown', function (e) {
@@ -575,7 +746,7 @@
       else if (e.key === 'ArrowRight') { ui.next.click(); } else if (e.key === 'ArrowLeft') { ui.prev.click(); }
     });
     if (window.ResizeObserver) new ResizeObserver(resize).observe(ui.stage); else window.addEventListener('resize', resize);
-    document.addEventListener('visibilitychange', function () { lastNow = 0; kick(); });
+    document.addEventListener('visibilitychange', function () { lastNow = 0; if (document.hidden && playing) { playing = false; stopAt = null; dirty = true; } kick(); });
   }
   function lastLast() { lastNow = 0; }
 
@@ -586,6 +757,7 @@
     ui.links = g('jy-cap-links'); ui.hud = g('jy-hud'); ui.msg = g('jy-msg');
     var dh = g('jy-dots'); if (!dh.children.length) STAGES.forEach(function (s, i) { var b = document.createElement('button'); b.type = 'button'; b.setAttribute('aria-label', 'Go to part ' + (i + 1) + ': ' + s.name); b.title = (i + 1) + ' \u00B7 ' + s.name; dh.appendChild(b); });
     ui.dots = [].slice.call(dh.children);
+    if (!document.getElementById('jy-audio')) { buildAudioUI(); wireAudio(); }
     var tr = g('jy-transcript-list'); if (!tr.children.length) STAGES.forEach(function (s, i) { var li = document.createElement('li'); li.innerHTML = '<strong>' + (i + 1) + '. ' + s.title + '</strong> ' + s.text; tr.appendChild(li); });
   }
 
@@ -601,8 +773,8 @@
       T = 0; playing = !calm; lastNow = 0; dirty = true; kick();
     }, function () { ui.msg.textContent = 'The 3D library could not be loaded here. The captions below tell the same story in words.'; ui.msg.hidden = false; });
   }
-  function stop() { active = false; playing = playing && false; if (raf) { cancelAnimationFrame(raf); raf = 0; } lastNow = 0; syncUiSafe(); }
+  function stop() { active = false; audioReset(); playing = playing && false; if (raf) { cancelAnimationFrame(raf); raf = 0; } lastNow = 0; syncUiSafe(); }
   function syncUiSafe() { try { if (ui.play) syncUI(); } catch (e) { } }
 
-  window.AtlasJourney = { debug: function () { return S ? { cam: S.cam.position.toArray(), look: S.cam.getWorldDirection(new THREE.Vector3()).toArray(), T: T } : null; }, start: start, stop: stop, setTime: setTime, total: function () { return TOTAL; }, starts: START, durations: DUR };
+  window.AtlasJourney = { debug: function () { return S ? { cam: S.cam.position.toArray(), look: S.cam.getWorldDirection(new THREE.Vector3()).toArray(), T: T, au: { on: AU.on, ctx: AU.ctx && AU.ctx.state, chord: AU.chordStage, gain: AU.nodes ? AU.nodes.master.gain.value : null, speaking: NR.speaking, nrStage: NR.stage, scale: NR.scale, failed: NR.failed } } : null; }, start: start, stop: stop, setTime: setTime, total: function () { return TOTAL; }, starts: START, durations: DUR };
 })();
