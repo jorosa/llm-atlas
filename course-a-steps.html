@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atlas Course A: guessing, checking and writing one token at a time</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Source+Serif+4:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0B1220;--surface:#121D30;--surface-2:#17263D;--border:#24354F;--border-strong:#34496A;--text:#E8EAF1;--text-dim:#9FB0C9;--text-faint:#647391;--accent:#D8A657;--ink:#1B1300;--ui:'Space Grotesk','Segoe UI',system-ui,sans-serif;--read:'Source Serif 4',Georgia,'Times New Roman',serif}
+@media (prefers-color-scheme: light){:root{--bg:#F6F3E9;--surface:#FFFFFF;--surface-2:#F0ECDE;--border:#D8D0B8;--border-strong:#C4BA9B;--text:#1B2233;--text-dim:#4E5872;--text-faint:#7C8598;--accent:#A87418}}
+*{box-sizing:border-box}
+body{margin:0;padding:18px;background:var(--bg);color:var(--text);font:16px/1.6 var(--read)}
+section{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px 18px;margin:0 auto 14px;max-width:760px;scroll-margin-top:12px}
+section h3{font:600 17px/1.3 var(--ui);margin:0 0 8px;color:var(--text)}
+p{margin:6px 0}
+.analogy{background:var(--surface-2);border-left:3px solid var(--accent);padding:8px 12px;border-radius:6px;font-size:15px;color:var(--text-dim)}
+button{font:500 14px var(--ui);padding:7px 13px;border-radius:8px;border:1px solid var(--accent);background:transparent;color:var(--accent);cursor:pointer;margin:6px 6px 0 0}
+button:hover{background:var(--accent);color:var(--ink)}
+.sentence{font-size:19px;margin:8px 0}
+.blank{display:inline-block;min-width:60px;border-bottom:2px solid var(--text-faint);text-align:center}
+.bar{display:flex;align-items:center;gap:8px;margin:5px 0;font:14px var(--ui)}
+.bar .label{width:120px}
+.track{flex:1;background:var(--border);border-radius:6px;height:16px;overflow:hidden}
+.fill{height:100%;background:var(--accent);transition:width .6s ease;width:0}
+.val{width:48px;text-align:right;font-variant-numeric:tabular-nums}
+.strip{position:relative;display:flex;height:36px;border-radius:8px;overflow:hidden;border:1px solid var(--border);margin:8px 0}
+.seg{height:100%;display:flex;align-items:center;justify-content:center;font:12px var(--ui);color:#fff;white-space:nowrap;overflow:hidden;min-width:0}
+.marker{position:absolute;top:-6px;bottom:-6px;width:3px;background:var(--text);transition:left .6s ease}
+.note{font-size:15px;margin-top:8px}
+.count{font:14px var(--ui);color:var(--text-faint);margin-top:6px}
+.reveal{margin-top:8px;padding:8px 12px;border-radius:6px;background:var(--surface-2)}
+</style>
+</head>
+<body>
+
+<section id="step-1">
+<h3>1. The student makes a guess</h3>
+<p>Imagine a student who has never read a book. They see the start of a sentence and must guess the next <strong>token</strong>: a word, or part of one.</p>
+<div class="sentence">The cat sat on the <span class="blank">___</span></div>
+<div id="bars-1"></div>
+<p class="analogy">At the start every word looks about equally likely, so the guesses are roughly even.</p>
+</section>
+
+<section id="step-2">
+<h3>2. The teacher checks the answer key</h3>
+<p>The real next token is <strong>mat</strong>. The student gave it about a quarter of the chances.</p>
+<button id="check-2">Check the answer key</button>
+<div id="reveal-2" class="reveal" hidden>
+<p>The gap between the student's guess and the answer is what the student learns from. The bigger the miss, the bigger the correction.</p>
+</div>
+</section>
+
+<section id="step-3">
+<h3>3. The student adjusts a little</h3>
+<p>Every habit the student has is a <strong>knob</strong> (a parameter). The student turns each knob a little, so that <em>mat</em> feels a bit more likely next time.</p>
+<div id="bars-3"></div>
+<button id="adjust-3">The student adjusts</button>
+<p id="note-3" class="note"></p>
+<p class="analogy">Think of a sports player who reviews one match and makes one small change to their technique.</p>
+</section>
+
+<section id="step-4">
+<h3>4. Repeat over a huge amount of text</h3>
+<p>This is <strong>pre-training</strong>: the same guess, check, adjust loop, run over an enormous amount of text. Real models have billions of knobs and practise on far more text than a person could read in a lifetime.</p>
+<div id="bars-4"></div>
+<div id="count-4" class="count"></div>
+<button id="practise-4">Practise many sentences</button>
+<button id="reset-4">Start again</button>
+</section>
+
+<section id="step-5">
+<h3>5. The model looks at the words so far</h3>
+<p>Now the model writes. It has a sentence with no ending yet.</p>
+<div class="sentence">After the rain, she walked to the <span class="blank">___</span></div>
+<div id="bars-5"></div>
+<p class="analogy">The habits say <em>shop</em> is most likely, but <em>park</em> and <em>bus</em> are plausible too. Session 4 calls this set of chances a probability distribution, a bit like a weather forecast.</p>
+</section>
+
+<section id="step-6">
+<h3>6. Throw the dart at the strip</h3>
+<p>Picture the forecast as a strip of paper cut into pieces. The wider the piece, the more likely that word. Throw a dart at the strip: the piece it lands on is the next token. The strip is the forecast; the dart is <strong>sampling</strong>.</p>
+<div id="strip-6" class="strip"></div>
+<button id="spin-6">Throw the dart</button>
+<p id="out-6" class="note"></p>
+<div id="sentence-6" class="sentence"></div>
+<p class="analogy">A real strip is cut into 50,000 to 100,000 thin pieces, one for each token the model knows.</p>
+</section>
+
+<section id="step-7">
+<h3>7. Keep writing, one token at a time</h3>
+<p>The chosen token joins the sentence. Then the model guesses again from the longer text, with a new strip for the new situation.</p>
+<div id="strip-7" class="strip"></div>
+<div id="sentence-7" class="sentence">After the rain, she walked to the</div>
+<button id="spin-7">Throw the dart</button>
+<p id="out-7" class="note"></p>
+<p class="analogy">This is the whole of writing. The model keeps guessing one token at a time, until the dart lands on a full stop.</p>
+</section>
+
+<script>
+const $=id=>document.getElementById(id);
+
+function drawBars(id,labels,pcts){
+  const el=$(id);
+  if(el.children.length!==labels.length){
+    el.innerHTML=labels.map(l=>`<div class="bar"><span class="label">${l}</span><div class="track"><div class="fill"></div></div><span class="val"></span></div>`).join('');
+  }
+  [...el.children].forEach((row,i)=>{
+    row.querySelector('.fill').style.width=pcts[i]+'%';
+    row.querySelector('.val').textContent=pcts[i]+'%';
+  });
+}
+
+// Steps 1 to 4: learning
+const WORDS=['mat','rug','sofa','moon'];
+const FRAMES=[[25,25,25,25],[40,22,20,18],[55,20,15,10],[70,12,10,8],[80,9,7,4]];
+drawBars('bars-1',WORDS,FRAMES[0]);
+$('check-2').onclick=()=>{$('reveal-2').hidden=false;};
+let f3=0;
+drawBars('bars-3',WORDS,FRAMES[0]);
+$('adjust-3').onclick=()=>{
+  if(f3<FRAMES.length-1) f3++;
+  drawBars('bars-3',WORDS,FRAMES[f3]);
+  $('note-3').textContent=`"mat" now gets ${FRAMES[f3][0]}%. The other tokens have each given up some of their share.`;
+};
+let timer=null,f4=0;
+function drawStep4(){
+  drawBars('bars-4',WORDS,FRAMES[f4]);
+  $('count-4').textContent='Sentences practised so far: '+(f4*250000).toLocaleString('en-GB');
+}
+drawStep4();
+$('practise-4').onclick=()=>{
+  if(timer) return;
+  timer=setInterval(()=>{
+    if(f4<FRAMES.length-1){f4++;drawStep4();}
+    else{clearInterval(timer);timer=null;}
+  },900);
+};
+$('reset-4').onclick=()=>{clearInterval(timer);timer=null;f4=0;drawStep4();};
+
+// Steps 5 to 7: writing
+const START=[['shop',30],['park',25],['bus',15],['lake',10],['another place',20]];
+const NEXT={
+  'shop':[['and',40],['.',35],[',',15],['another word',10]],
+  'park':[['and',45],['.',30],['with',15],['another word',10]],
+  'bus':[['to',40],['.',30],['and',20],['another word',10]],
+  'lake':[['and',40],['.',35],[',',15],['another word',10]],
+  'another place':[['.',50],['and',30],[',',10],['another word',10]],
+  'another word':[['.',60],['and',40]]
+};
+const PREFIX='After the rain, she walked to the';
+
+function drawStrip(id,items){
+  const el=$(id);
+  el.innerHTML='';
+  items.forEach(([l,p],i)=>{
+    const d=document.createElement('div');
+    d.className='seg';
+    d.style.width=p+'%';
+    d.style.background=`hsl(${(i*67+200)%360} 40% 40%)`;
+    d.textContent=l+' '+p+'%';
+    el.appendChild(d);
+  });
+  const m=document.createElement('div');
+  m.className='marker';
+  m.id=id+'-marker';
+  m.style.left='0%';
+  el.appendChild(m);
+}
+function spin(id,items){
+  const r=Math.random()*100;
+  let acc=0, chosen=items[items.length-1][0];
+  for(const [l,p] of items){
+    if(r<acc+p){chosen=l;break;}
+    acc+=p;
+  }
+  $(id+'-marker').style.left=r+'%';
+  return {r:Math.floor(r),chosen};
+}
+
+drawBars('bars-5',START.map(x=>x[0]),START.map(x=>x[1]));
+
+drawStrip('strip-6',START);
+$('sentence-6').textContent=PREFIX;
+$('spin-6').onclick=()=>{
+  const res=spin('strip-6',START);
+  $('out-6').textContent=`The dart landed at ${res.r} out of 100, in the "${res.chosen}" piece. So the next token is "${res.chosen}".`;
+  $('sentence-6').textContent=PREFIX+' '+res.chosen;
+};
+
+drawStrip('strip-7',START);
+let s7=PREFIX, cur7=null, ended7=false;
+$('spin-7').onclick=()=>{
+  if(ended7) return;
+  const items=cur7||START;
+  drawStrip('strip-7',items);
+  const res=spin('strip-7',items);
+  if(res.chosen==='.'){
+    s7+='.';
+    ended7=true;
+    $('out-7').textContent='The dart landed on the full stop, so the writing stops here.';
+  }else{
+    s7+=' '+res.chosen;
+    cur7=NEXT[res.chosen]||NEXT['another word'];
+    $('out-7').textContent=`The dart picked "${res.chosen}". It joins the sentence, and the model guesses again from the longer text.`;
+  }
+  $('sentence-7').textContent=s7;
+};
+</script>
+</body>
+</html>
