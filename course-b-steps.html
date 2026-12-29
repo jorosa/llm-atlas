@@ -30,14 +30,53 @@ button{font:500 14px var(--ui);padding:7px 13px;border-radius:8px;border:1px sol
 button:hover{background:var(--accent);color:var(--ink)}
 .sentence{font-size:18px;margin:8px 0}
 svg text{fill:var(--text-dim);font:11px var(--ui)}
+@media (max-width:480px){body{padding:10px}section{padding:14px 12px}table{font-size:12px}th,td{padding:5px 3px}}
 </style>
 </head>
 <body>
 <main>
-<h1>Atlas Course B: the loss and gradient descent, step by step</h1>
+<h1>Atlas Course B: from scores to gradient descent, step by step</h1>
 
 <section id="step-1">
-<h3>1. The loss: how wrong was the prediction?</h3>
+<h3>1. Scores, and softmax: turning scores into probabilities</h3>
+<p>For "The cat sat on the ___", the model gives every candidate token a <strong>score</strong>: a raw number that can be negative. (Session 4 calls these scores <em>logits</em>.) A real model gives one score to each of its 50,000 to 100,000 tokens, at every position. This widget uses four. Move the sliders.</p>
+<table>
+<thead><tr><th>Token</th><th>Score</th><th>e<sup>score</sup></th><th>Probability</th></tr></thead>
+<tbody id="s1t"></tbody>
+<tfoot><tr><th>Total</th><th></th><th id="s1sum"></th><th>100%</th></tr></tfoot>
+</table>
+<p>Softmax has three moves, one for each row:</p>
+<div class="formula">1. take e<sup>score</sup> for each token<br>2. add all of them together<br>3. divide each one by that total</div>
+<p class="defs"><strong>e</strong> is a fixed number, about 2.718, which is the <em>e<sup>x</sup></em> key on a calculator. Because e<sup>score</sup> is always positive, every probability is positive. Dividing by the total makes them add to 100%. Because e<sup>score</sup> grows fast, a score that is just a little higher can get a much bigger share.</p>
+</section>
+
+<section id="step-2">
+<h3>2. Drawing one token at random</h3>
+<p>Lay the probabilities end to end along a line from 0% to 100%. Draw a random number in that range: the token whose stretch contains it is chosen. A bigger probability means a bigger stretch, so it is chosen more often. This is <strong>sampling</strong>.</p>
+<table>
+<thead><tr><th>Token</th><th>Score</th><th>e<sup>score</sup></th><th>Probability</th><th>Running total</th></tr></thead>
+<tbody id="t2"></tbody>
+</table>
+<button id="d2">Draw a random number</button>
+<div id="o2" class="result"></div>
+<div class="sentence" id="x2">After the rain, she walked to the</div>
+</section>
+
+<section id="step-3">
+<h3>3. Repeating: the next token</h3>
+<p>The chosen token joins the sentence. The model then works out new scores from the longer sentence and draws again. It stops when it draws a full stop.</p>
+<p>Each row is a word that could come next. After each draw the rows change, to show what could follow the longer sentence.</p>
+<table>
+<thead><tr><th>Token</th><th>Score</th><th>e<sup>score</sup></th><th>Probability</th><th>Running total</th></tr></thead>
+<tbody id="t3"></tbody>
+</table>
+<button id="d3">Draw the next token</button>
+<div id="o3" class="result"></div>
+<div class="sentence" id="x3"></div>
+</section>
+
+<section id="step-4">
+<h3>4. The loss: how wrong was the prediction?</h3>
 <p>Suppose the right token is <strong>mat</strong>. We measure the error with one number, the <strong>cross-entropy loss</strong>:</p>
 <div class="formula">loss = −ln( probability of "mat" )</div>
 <p class="defs"><strong>ln</strong> is the natural logarithm, the <em>ln</em> key on a calculator. If the probability of "mat" is close to 100%, the loss is close to 0. If it is small, the loss is large. The minus sign just keeps the number positive. Lower is better.</p>
@@ -51,8 +90,8 @@ svg text{fill:var(--text-dim);font:11px var(--ui)}
 <div class="result">Current loss: <strong id="l4loss"></strong></div>
 </section>
 
-<section id="step-2">
-<h3>2. Gradient descent: one nudge to the scores</h3>
+<section id="step-5">
+<h3>5. Gradient descent: one nudge to the scores</h3>
 <p>For each token, the <strong>gradient</strong> is how far its probability is from the right answer (1 for "mat", 0 for the rest). A positive gradient means "too much probability, push it down"; a negative one means "too little, push it up". The <strong>learning rate</strong>, written η, sets the size of each push.</p>
 <div class="formula">gradient = probability − correct (1 or 0)<br>new score = old score − η × gradient</div>
 <p class="defs">The nudge here is applied straight to the four scores so the arithmetic stays visible. In a real model the same gradient flows back (backpropagation, Session 6) to the parameters that produced each score, and those parameters are what get nudged.</p>
@@ -75,6 +114,84 @@ svg text{fill:var(--text-dim);font:11px var(--ui)}
 const $=id=>document.getElementById(id);
 const W=['mat','rug','sofa','moon'], Y=[1,0,0,0];
 const sm=s=>{const e=s.map(Math.exp);const t=e.reduce((a,b)=>a+b,0);return{e,t,p:e.map(x=>x/t)};};
+
+// Step 1: scores and softmax
+const S1=[0,0,0,0];
+W.forEach((w,i)=>{
+  $('s1t').insertAdjacentHTML('beforeend',
+    `<tr><td>${w}</td><td><input type="range" id="s1sl${i}" min="-3" max="3" step="0.1" value="0"></td><td id="s1ex${i}"></td><td id="s1px${i}"></td></tr>`);
+  $('s1sl'+i).addEventListener('input',e=>{S1[i]=parseFloat(e.target.value);renderS1();});
+});
+function renderS1(){
+  const {e,t,p}=sm(S1);
+  W.forEach((w,i)=>{
+    const sl=$('s1sl'+i); if(document.activeElement!==sl) sl.value=S1[i];
+    $('s1ex'+i).textContent=e[i].toFixed(3);
+    $('s1px'+i).textContent=(p[i]*100).toFixed(1)+'%';
+  });
+  $('s1sum').textContent=t.toFixed(3);
+}
+renderS1();
+
+// Step 2: drawing one token
+const CTX1=[['shop',2.0],['park',1.6],['bus',0.9],['lake',0.2],['station',0.6]];
+function candidates(items){
+  const e=items.map(([l,s])=>Math.exp(s));
+  const t=e.reduce((a,b)=>a+b,0);
+  let c=0;
+  return items.map(([l,s],i)=>{const p=e[i]/t; const lo=c; c+=p; return {l,s,e:e[i],p,lo,hi:c};});
+}
+function fillCands(tbodyId,rows,hit){
+  $(tbodyId).innerHTML=rows.map((r,i)=>
+    `<tr class="${i===hit?'hit':''}"><td>${r.l}</td><td>${r.s.toFixed(2)}</td><td>${r.e.toFixed(3)}</td><td>${(r.p*100).toFixed(1)}%</td><td>${(r.hi*100).toFixed(1)}%</td></tr>`
+  ).join('');
+}
+function pick(rows,r){
+  const idx=rows.findIndex(x=>r<x.hi);
+  return idx<0?rows.length-1:idx;
+}
+const rows2=candidates(CTX1);
+fillCands('t2',rows2,-1);
+$('d2').onclick=()=>{
+  const r=Math.random();
+  const idx=pick(rows2,r);
+  fillCands('t2',rows2,idx);
+  const w=rows2[idx];
+  $('o2').textContent=`The random number is ${(r*100).toFixed(1)}%. It falls in the stretch from ${(w.lo*100).toFixed(1)}% to ${(w.hi*100).toFixed(1)}%, which belongs to "${w.l}". So the next token is "${w.l}".`;
+  $('x2').textContent='After the rain, she walked to the '+w.l;
+};
+
+// Step 3: repeating
+const GENERIC=[['the',1.2],['.',1.0],['and',0.6],[',',0.4]];
+const CONT={
+  'shop':[['and',1.5],['.',1.3],['to',0.6],[',',0.2]],
+  'park':[['and',1.7],['.',1.1],['with',0.5],['where',0.1]],
+  'bus':[['stop',1.6],['.',1.2],['and',0.7],['to',0.1]],
+  'lake':[['and',1.4],['.',1.3],[',',0.3],['where',0.1]],
+  'station':[['.',1.8],['and',1.2],[',',0.3],['to',0.1]]
+};
+let s3='After the rain, she walked to the', cur3=CTX1, ended3=false;
+$('x3').textContent=s3;
+fillCands('t3',candidates(cur3),-1);
+$('d3').onclick=()=>{
+  if(ended3) return;
+  const rows=candidates(cur3);
+  const r=Math.random();
+  const idx=pick(rows,r);
+  fillCands('t3',rows,idx);
+  const w=rows[idx].l;
+  if(w==='.'){
+    s3+='.';
+    ended3=true;
+    $('o3').textContent=`The random number is in the stretch for the full stop, so the writing stops.`;
+  }else{
+    s3+=' '+w;
+    cur3=CONT[w]||GENERIC;
+    $('o3').textContent=`It drew "${w}". The sentence now ends in "${w}", so the table shows what could follow it.`;
+    fillCands('t3',candidates(cur3),-1);
+  }
+  $('x3').textContent=s3;
+};
 
 // Step 4: loss
 const S4=[0,0,0,0];
